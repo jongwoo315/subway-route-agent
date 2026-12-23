@@ -4,13 +4,15 @@ from itertools import pairwise
 
 import pytest
 
-from subway_route_agent.cli import truth_for
-from subway_route_agent.data import ROOT, Row, load_rows
-from subway_route_agent.graph import build_graph
-from subway_route_agent.route import shortest
+from subway_route_agent.constants import ROOT
+from subway_route_agent.data import load_rows
+from subway_route_agent.grade import Grader
+from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.models import Node, Question, Row
 
 ROWS = load_rows()
-REAL = build_graph(ROWS)
+REAL = SubwayGraph.from_rows(ROWS)
+GRADER = Grader(REAL)
 QUESTIONS = json.loads((ROOT / "data" / "questions.json").read_text(encoding="utf-8"))
 # 노선도 지식: CSV는 지선을 표시 없이 앞 구간 끝 행 바로 뒤에 이어 붙였다.
 # 지선 첫 역의 실제 앞 역은 분기역이다. (호선, 지선 첫 역) → 분기역.
@@ -61,7 +63,7 @@ def _transfer_seconds(station: str, a: int, b: int) -> int:
 
 
 def _csv_seconds(hand_path: list[dict]) -> int:
-    """`build_graph`·`shortest` 없이 CSV 행만으로 hand_path의 소요 시간을 더한다."""
+    """`SubwayGraph` 없이 CSV 행만으로 hand_path의 소요 시간을 더한다."""
     total = 0
     for k, seg in enumerate(hand_path):
         if k and hand_path[k - 1]["stations"][-1] != seg["stations"][0]:
@@ -77,7 +79,7 @@ HAND_CHECKED = [q for q in QUESTIONS if "hand_path" in q]
 
 @pytest.mark.parametrize("q", HAND_CHECKED, ids=lambda q: q["id"])
 def test_hand_seconds_matches_csv_sum_and_dijkstra(q):
-    r = shortest(REAL, q["origin"], q["dest"], q["max_transfers"])
+    r = REAL.find_shortest_route(q["origin"], q["dest"], q["max_transfers"])
     assert _csv_seconds(q["hand_path"]) == q["hand_seconds"] == r.seconds
     assert q["hand_path"][0]["stations"][0] == q["origin"]
     assert q["hand_path"][-1]["stations"][-1] == q["dest"]
@@ -117,45 +119,45 @@ def test_transfer_limit_forces_slower_route():
         Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600),
         Row(2, "B", 0), Row(2, "C", 60),
     ]
-    g = build_graph(rows, transfers={})
-    fast = shortest(g, "A", "C")
+    g = SubwayGraph.from_rows(rows, transfers={})
+    fast = g.find_shortest_route("A", "C")
     assert fast.transfers == 1 and fast.seconds == 60 + 180 + 60  # 가짜 역은 180초
-    direct = shortest(g, "A", "C", max_transfers=0)
+    direct = g.find_shortest_route("A", "C", max_transfers=0)
     assert direct.transfers == 0 and direct.seconds == 660
 
 
 def test_unknown_station_returns_none():
-    assert shortest(REAL, "없는역", "강남") is None
+    assert REAL.find_shortest_route("없는역", "강남") is None
 
 
 def test_q3_uses_macheon_branch():
-    r = shortest(REAL, "방화", "마천", max_transfers=0)
-    assert ("둔촌동", 5) in r.nodes and ("상일동", 5) not in r.nodes
+    r = REAL.find_shortest_route("방화", "마천", max_transfers=0)
+    assert Node("둔촌동", 5) in r.nodes and Node("상일동", 5) not in r.nodes
 
 
 def test_q2_needs_transfer():
-    r = shortest(REAL, "서울역", "잠실")
+    r = REAL.find_shortest_route("서울역", "잠실")
     assert r.transfers >= 1
 
 
 def test_circular_lines_close_on_repeated_station():
     # 2호선은 시청이 두 번, 6호선 응암순환은 응암이 두 번 나와서 고리가 닫힌다
-    assert shortest(REAL, "충정로", "시청", max_transfers=0).seconds == 90
-    assert shortest(REAL, "구산", "새절", max_transfers=0).nodes == [
-        ("구산", 6), ("응암", 6), ("새절", 6)
+    assert REAL.find_shortest_route("충정로", "시청", max_transfers=0).seconds == 90
+    assert REAL.find_shortest_route("구산", "새절", max_transfers=0).nodes == [
+        Node("구산", 6), Node("응암", 6), Node("새절", 6)
     ]
 
 
 def test_eungam_loop_is_one_way():
     # 응암순환은 응암→역촌→불광→독바위→연신내→구산→응암 한 방향만 달린다
     # 역촌→구산: 응암을 거치는 역방향(220초)이 아니라 불광·독바위·연신내를 도는 370초
-    assert shortest(REAL, "역촌", "구산", max_transfers=0).seconds == 370
+    assert REAL.find_shortest_route("역촌", "구산", max_transfers=0).seconds == 370
     # 연신내→역촌: 구산·응암을 거쳐 300초
-    assert shortest(REAL, "연신내", "역촌", max_transfers=0).seconds == 300
+    assert REAL.find_shortest_route("연신내", "역촌", max_transfers=0).seconds == 300
 
 
 def test_unknown_destination_returns_none_without_cap():
-    assert shortest(REAL, "강남", "없는역") is None
+    assert REAL.find_shortest_route("강남", "없는역") is None
 
 
 def _question(qid: str) -> dict:
@@ -164,19 +166,19 @@ def _question(qid: str) -> dict:
 
 def test_q6_has_no_truth_because_even_fastest_route_misses_deadline():
     q = _question("q6")
-    fastest = shortest(REAL, q["origin"], q["dest"], q["max_transfers"])
+    fastest = REAL.find_shortest_route(q["origin"], q["dest"], q["max_transfers"])
     assert fastest is not None and fastest.seconds == q["hand_seconds"]
     late = (8 * 60 + 40) * 60 + fastest.seconds - (8 * 60 + 50) * 60
     assert late == 300  # 5분 늦다
-    assert truth_for(REAL, q) is None
+    assert GRADER.find_truth(Question.from_dict(q)) is None
 
 
 def test_q7_has_no_truth_because_no_single_line_connects_the_stations():
     q = _question("q7")
-    assert shortest(REAL, q["origin"], q["dest"], 0) is None
+    assert REAL.find_shortest_route(q["origin"], q["dest"], 0) is None
     # 환승 상한 때문이지 역이 없어서가 아니다
-    assert shortest(REAL, q["origin"], q["dest"]) is not None
-    assert truth_for(REAL, q) is None
+    assert REAL.find_shortest_route(q["origin"], q["dest"]) is not None
+    assert GRADER.find_truth(Question.from_dict(q)) is None
 
 
 def test_every_question_has_hand_note_and_hand_path_pairs_with_seconds():
@@ -184,7 +186,8 @@ def test_every_question_has_hand_note_and_hand_path_pairs_with_seconds():
         assert q["hand_note"], q["id"]
         assert ("hand_path" in q) == ("hand_seconds" in q), q["id"]
         if "hand_path" not in q:
-            assert truth_for(REAL, q) is None, q["id"]  # 직접 계산한 값이 없는 질문은 정답 없음이다
+            # 직접 계산한 값이 없는 질문은 정답 없음이다
+            assert GRADER.find_truth(Question.from_dict(q)) is None, q["id"]
 
 
 def test_questions_cover_the_cases_the_ticket_names():
@@ -193,4 +196,4 @@ def test_questions_cover_the_cases_the_ticket_names():
     assert by_id["q5"]["arrive_by"] and not by_id["q5"]["depart"]
     assert by_id["q7"]["max_transfers"] == 0 and by_id["q9"]["max_transfers"] == 1
     assert len(by_id["q8"]["hand_path"]) - 1 >= 2  # 환승 2회 이상
-    assert truth_for(REAL, by_id["q8"]).transfers >= 2
+    assert GRADER.find_truth(Question.from_dict(by_id["q8"])).transfers >= 2

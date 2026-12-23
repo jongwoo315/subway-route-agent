@@ -6,41 +6,52 @@ from pathlib import Path
 
 import pytest
 
-from subway_route_agent.answerers import Answer, _parse
-from subway_route_agent.cli import QUESTIONS, truth_for
+from subway_route_agent.answerers import parse_answer
+from subway_route_agent.constants import QUESTIONS
 from subway_route_agent.data import load_rows
-from subway_route_agent.grade import _minutes, grade, path_seconds
-from subway_route_agent.graph import build_graph
+from subway_route_agent.errors import AnswerParseError
+from subway_route_agent.grade import Grader
+from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.models import Answer, Question
 
 FIXTURES = Path(__file__).parent / "fixtures" / "gate188"
-G = build_graph(load_rows())
-QS = {q["id"]: q for q in json.loads(QUESTIONS.read_text(encoding="utf-8"))}
+G = SubwayGraph.from_rows(load_rows())
+GRADER = Grader(G)
+QS = {q["id"]: Question.from_dict(q)
+      for q in json.loads(QUESTIONS.read_text(encoding="utf-8"))}
 
 
 def _answers(name: str) -> dict[str, Answer]:
     out = {}
     for qid, rec in json.loads((FIXTURES / name).read_text(encoding="utf-8")).items():
         try:
-            path, seconds, _ = _parse(rec["raw"] or "")
-        except ValueError:
+            parsed = parse_answer(rec["raw"] or "")
+            path, seconds = parsed.path, parsed.seconds
+        except AnswerParseError:
             path, seconds = [], None  # 실패·빈 경로는 답 없음
         out[qid] = Answer(path=path, seconds=seconds)
     return out
 
 
-def _old_correct(q: dict, ans: Answer, truth) -> bool:
-    """#188까지의 맞음 판정. fill_path를 거치지 않고 path_seconds만 쓴다."""
+def _minutes(hhmm: str) -> int:
+    """제품 코드의 시한 비교와 따로 계산한다."""
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _old_correct(q: Question, ans: Answer, truth) -> bool:
+    """#188까지의 맞음 판정. 빠진 역을 채우지 않고 답 경로를 그대로 쓴다."""
     if not ans.path or truth is None:
         return False
-    path = [tuple(n) for n in ans.path]
-    actual = path_seconds(G, path)
-    if actual is None or path[0][0] != q["origin"] or path[-1][0] != q["dest"]:
+    path = ans.path
+    actual = G.calculate_path_seconds(path)
+    if actual is None or path[0].station != q.origin or path[-1].station != q.dest:
         return False
-    if q.get("max_transfers") is not None:
-        if sum(a[1] != b[1] for a, b in pairwise(path)) > q["max_transfers"]:
+    if q.max_transfers is not None:
+        if sum(a.line != b.line for a, b in pairwise(path)) > q.max_transfers:
             return False
-    if q.get("arrive_by") and q.get("depart"):
-        if _minutes(q["depart"]) * 60 + actual > _minutes(q["arrive_by"]) * 60:
+    if q.arrive_by and q.depart:
+        if _minutes(q.depart) * 60 + actual > _minutes(q.arrive_by) * 60:
             return False
     return actual == truth.seconds
 
@@ -56,8 +67,8 @@ def test_full_path_answers_grade_like_188(name, total, full):
     assert len(answers) == total
     for qid, ans in answers.items():
         q = QS[qid]
-        truth = truth_for(G, q)
-        new = grade(G, q, ans, truth)
+        truth = GRADER.find_truth(q)
+        new = GRADER.grade(q, ans, truth)
         if ans.path and new.filled == 0:
             assert new.correct == _old_correct(q, ans, truth), (name, qid)
             unchanged += 1

@@ -1,227 +1,210 @@
+"""답하는 쪽: 질문 문장을 받아 경로와 소요 시간을 답한다."""
+
 import json
-import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from functools import cache
+from dataclasses import replace
 
-from subway_route_agent.tools import COARSE_TOOLS, FINE_TOOLS, SEARCH_TOOLS, call_tool
+import openai
+
+from subway_route_agent.constants import LIMIT_REACHED, MODEL, TOOL_CALL_LIMIT
+from subway_route_agent.errors import AnswerParseError
+from subway_route_agent.models import Answer, Node
+from subway_route_agent.prompts import (
+    COARSE_SYSTEM,
+    COARSE_TOOLS,
+    FINE_TOOLS,
+    SCHEMA,
+    SEARCH_SYSTEM,
+    SEARCH_TOOLS,
+    SYSTEM,
+    TOOLS_SYSTEM,
+)
+from subway_route_agent.tools import SubwayTools
+
+TOOL_LOG_OUTPUT_LENGTH = 200  # 도구 호출 기록에 남기는 결과 글자 수
 
 
-@dataclass
-class Answer:
-    path: list[tuple[str, int]] = field(default_factory=list)  # [(역, 호선)]
-    seconds: int | None = None
-    tool_calls: int = 0
-    parse_error: str | None = None  # LLM 원문을 답 형식으로 읽지 못한 이유
-    tokens: int = 0  # 입력 + 출력 토큰
-    raw: str | None = None  # LLM 원문
-    tool_log: list[dict] = field(default_factory=list)  # 도구 호출마다 {name, arguments, output}
-    no_route: bool = False  # 조건을 지키는 길이 없다고 답했다. 이때 path는 비어 있다
+class LlmAnswerer:
+    """LLM 혼자 답한다. 질문 문장과 지시문만 보낸다."""
+
+    def __init__(self, system: str = SYSTEM, client=None):
+        """지시문과 client를 정한다.
+
+        Args:
+            system: LLM에 줄 지시문.
+            client: OpenAI client. None이면 첫 질문 때 만든다. 그래서 API 키 없이도 import된다.
+        """
+        self.system = system
+        self._client = client
+
+    @property
+    def client(self):
+        """OpenAI client."""
+        if self._client is None:
+            self._client = openai.OpenAI()
+        return self._client
+
+    def answer(self, question_text: str) -> Answer:
+        """질문 하나에 답한다.
+
+        Args:
+            question_text: 질문 문장.
+
+        Returns:
+            LLM의 답. 답 형식으로 읽지 못했으면 `parse_error`에 이유가 있다.
+        """
+        response = self._send_request(question_text)
+        return replace(self._read_answer(response), tokens=self._count_tokens(response))
+
+    def _send_request(self, conversation: str | list, **options):
+        """지시문과 답 형식을 붙여 LLM에 보낸다."""
+        answer_format = {"type": "json_schema", "name": "route", "schema": SCHEMA, "strict": True}
+        return self.client.responses.create(
+            model=MODEL,
+            instructions=self.system,
+            input=conversation,
+            text={"format": answer_format},
+            **options,
+        )
+
+    @staticmethod
+    def _read_answer(response) -> Answer:
+        """응답 원문을 답으로 읽는다. 읽지 못하면 이유를 담은 답을 돌려준다."""
+        raw = response.output_text
+        status = getattr(response, "status", "completed")
+        if status != "completed":  # 거절·토큰 한도로 끊긴 응답은 JSON 오류와 구분한다
+            return Answer(parse_error=f"응답이 끝나지 않았다({status})", raw=raw)
+        try:
+            return parse_answer(raw)
+        except AnswerParseError as error:
+            return Answer(parse_error=str(error), raw=raw)
+
+    @staticmethod
+    def _count_tokens(response) -> int:
+        """응답 하나에 쓴 입력 + 출력 토큰을 센다."""
+        usage = response.usage
+        return usage.input_tokens + usage.output_tokens if usage else 0
 
 
-def stub(question_text: str) -> Answer:
-    """LLM 없이 고정된 답. 모든 질문에 빈 답을 돌려준다.
+class LlmToolsAnswerer(LlmAnswerer):
+    """LLM이 도구를 불러 가며 답한다."""
 
-    키 없이 끝까지 도는 기본 답하는 쪽이다. LLM 혼자는 `llm`, LLM + 도구는 `llm-tools`가 맡는다.
+    def __init__(self, tools: SubwayTools, system: str, client=None):
+        """도구 구성과 지시문을 정한다.
+
+        Args:
+            tools: LLM에 줄 도구 구성.
+            system: 도구 구성에 맞는 지시문.
+            client: OpenAI client. None이면 첫 질문 때 만든다.
+        """
+        super().__init__(system, client)
+        self.tools = tools
+
+    def answer(self, question_text: str) -> Answer:
+        """도구 호출이 없는 응답이 올 때까지 도구 결과를 붙여 다시 묻는다.
+
+        Args:
+            question_text: 질문 문장.
+
+        Returns:
+            LLM의 답. 도구 호출 상한에 닿았으면 `parse_error`가 `LIMIT_REACHED`다.
+        """
+        conversation: list = [{"role": "user", "content": question_text}]
+        tool_log: list[dict] = []
+        tokens = 0
+        while True:
+            response = self._send_request(conversation, tools=self.tools.definitions)
+            tokens += self._count_tokens(response)
+            tool_calls = [item for item in response.output if item.type == "function_call"]
+            if not tool_calls:
+                answer = self._read_answer(response)
+                break
+            conversation.extend(response.output)
+            if not self._execute_tool_calls(tool_calls, conversation, tool_log):
+                answer = Answer(parse_error=LIMIT_REACHED, raw=response.output_text)
+                break
+        return replace(answer, tokens=tokens, tool_calls=len(tool_log), tool_log=tool_log)
+
+    def _execute_tool_calls(
+        self, tool_calls: list, conversation: list, tool_log: list[dict]
+    ) -> bool:
+        """도구를 차례로 실행해 결과를 대화와 기록에 붙인다. 상한에 닿으면 멈추고 False다."""
+        for tool_call in tool_calls:
+            if len(tool_log) >= TOOL_CALL_LIMIT:
+                return False
+            output = self.tools.call_tool(tool_call.name, tool_call.arguments)
+            tool_log.append({
+                "name": tool_call.name,
+                "arguments": tool_call.arguments,
+                "output": output[:TOOL_LOG_OUTPUT_LENGTH],
+            })
+            conversation.append({
+                "type": "function_call_output",
+                "call_id": tool_call.call_id,
+                "output": output,
+            })
+        return True
+
+
+def answer_with_stub(_question_text: str) -> Answer:
+    """LLM 없이 모든 질문에 빈 답을 돌려준다. API 키 없이 흐름이 끝까지 도는지 볼 때 쓴다.
+
+    Args:
+        _question_text: 쓰지 않는다. 다른 답하는 쪽과 같은 방식으로 불리려고 받는다.
+
+    Returns:
+        빈 답.
     """
     return Answer()
 
 
-MODEL = os.environ.get("OPENAI_MODEL") or "gpt-5.4-mini"
+def parse_answer(raw: str) -> Answer:
+    """LLM 원문을 답으로 읽는다.
 
-# LLM 혼자: 역 목록·정답·질문별 힌트를 넣지 않는다. 답 형식만 설명한다
-SYSTEM = (
-    "서울 지하철 1~8호선만 써서 질문에 답한다. "
-    "출발역부터 도착역까지 지나는 역을 빠짐없이 순서대로 path에 쓰고, "
-    "역마다 그 구간에서 탄 호선 번호(1~8)를 line에 쓴다. "
-    "갈아타는 역은 내리는 호선으로 한 번, 타는 호선으로 한 번, 같은 역을 두 번 쓴다. "
-    "seconds는 전체 소요 시간을 초 단위 정수로 쓴다. 모르면 null이다. "
-    "조건을 지키는 길이 없으면 no_route를 true로, path를 빈 목록으로 쓴다. "
-    "길이 있으면 no_route는 false다. "
-    "출발 시각과 도착 시한이 둘 다 있으면 출발 시각에 소요 시간을 더해 "
-    "시한보다 늦은지 확인하고, 늦으면 길이 없는 것이다."
-)
+    Args:
+        raw: LLM이 돌려준 JSON 문자열. `no_route`가 없으면 false로 본다(녹화 fixture가
+            이 필드 없이 녹화됐다).
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "path": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"station": {"type": "string"}, "line": {"type": "integer"}},
-                "required": ["station", "line"],
-                "additionalProperties": False,
-            },
-        },
-        "seconds": {"type": ["integer", "null"]},
-        "no_route": {"type": "boolean"},
-    },
-    "required": ["path", "seconds", "no_route"],
-    "additionalProperties": False,
-}
+    Returns:
+        경로, 소요 시간, 길 없음 여부, 원문이 든 답.
 
-
-def _parse(raw: str) -> tuple[list[tuple[str, int]], int | None, bool]:
-    """원문을 (path, seconds, no_route)로 읽는다. 읽지 못하면 ValueError(이유 한 줄).
-
-    no_route 필드가 없으면 false다(녹화 fixture가 이 필드 없이 녹화됐다).
+    Raises:
+        AnswerParseError: 답 형식과 다를 때.
     """
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError as e:
-        raise ValueError(f"JSON이 아니다: {e.msg}") from e
+    except json.JSONDecodeError as error:
+        raise AnswerParseError(f"JSON이 아니다: {error.msg}") from error
     if not isinstance(data, dict) or not isinstance(data.get("path"), list):
-        raise ValueError("path 목록이 없다")
+        raise AnswerParseError("path 목록이 없다")
     no_route = data.get("no_route", False)
     if not isinstance(no_route, bool):
-        raise ValueError("no_route가 true나 false가 아니다")
+        raise AnswerParseError("no_route가 true나 false가 아니다")
     if no_route and data["path"]:
-        raise ValueError("no_route가 true인데 path가 비어 있지 않다")
+        raise AnswerParseError("no_route가 true인데 path가 비어 있지 않다")
     if not data["path"] and not no_route:
-        raise ValueError("path가 비어 있다")
-    path = []
-    for i, step in enumerate(data["path"]):
-        st, ln = (step.get("station"), step.get("line")) if isinstance(step, dict) else (None, None)
-        if not isinstance(st, str) or not isinstance(ln, int) or isinstance(ln, bool):
-            raise ValueError(f"path[{i}]가 (station: str, line: int)가 아니다")
-        path.append((st, ln))
-    sec = data.get("seconds")
-    if sec is not None and (not isinstance(sec, int) or isinstance(sec, bool)):
-        raise ValueError("seconds가 정수나 null이 아니다")
-    return path, sec, no_route
+        raise AnswerParseError("path가 비어 있다")
+    path = [_parse_step(index, step) for index, step in enumerate(data["path"])]
+    seconds = data.get("seconds")
+    if seconds is not None and (not isinstance(seconds, int) or isinstance(seconds, bool)):
+        raise AnswerParseError("seconds가 정수나 null이 아니다")
+    return Answer(path=path, seconds=seconds, raw=raw, no_route=no_route)
 
 
-def make_llm(client=None) -> Callable[[str], Answer]:
-    """질문 문장만 LLM에 보내는 답하는 쪽. client를 안 주면 openai.OpenAI()를 쓴다."""
-    if client is None:
-        import openai
-
-        client = openai.OpenAI()
-
-    def llm(question_text: str) -> Answer:
-        resp = client.responses.create(
-            model=MODEL,
-            instructions=SYSTEM,
-            input=question_text,
-            text={"format": {"type": "json_schema", "name": "route", "schema": SCHEMA,
-                             "strict": True}},
-        )
-        raw = resp.output_text
-        usage = resp.usage
-        tokens = usage.input_tokens + usage.output_tokens if usage else 0
-        status = getattr(resp, "status", "completed")
-        if status != "completed":  # 거절·토큰 한도로 끊긴 응답은 JSON 오류와 구분한다
-            return Answer(parse_error=f"응답이 끝나지 않았다({status})", raw=raw, tokens=tokens)
-        try:
-            path, seconds, no_route = _parse(raw)
-        except ValueError as e:
-            return Answer(parse_error=str(e), raw=raw, tokens=tokens)
-        return Answer(path=path, seconds=seconds, raw=raw, tokens=tokens, no_route=no_route)
-
-    return llm
+def _parse_step(index: int, step) -> Node:
+    """path의 한 칸을 노드로 읽는다."""
+    station = step.get("station") if isinstance(step, dict) else None
+    line = step.get("line") if isinstance(step, dict) else None
+    if not isinstance(station, str) or not isinstance(line, int) or isinstance(line, bool):
+        raise AnswerParseError(f"path[{index}]가 (station: str, line: int)가 아니다")
+    return Node(station, line)
 
 
-TOOL_CALL_LIMIT = 25
-LIMIT_REACHED = f"도구 호출 상한({TOOL_CALL_LIMIT})에 닿았다"  # 리포트가 이 문자열로 센다
-
-# LLM + 도구: 답 형식 설명은 SYSTEM 그대로. 역 목록·정답·질문별 힌트는 넣지 않는다.
-# 잘게 나눈 도구·크게 묶은 도구 두 구성의 지시문은 도구 안내 한 문장만 다르다.
-# 경로 탐색 도구 지시문(SEARCH_SYSTEM)은 「경로는 직접 고른다」가 없어 이 둘과 더 다르다
-_TOOLS_TAIL = " 환승 시간은 역과 호선마다 다르다. 경로는 직접 고른다."
-TOOLS_SYSTEM = (
-    SYSTEM + " 도구로 역·노선·한 호선 안 소요 시간·환승 시간을 확인할 수 있다." + _TOOLS_TAIL
-)
-COARSE_SYSTEM = SYSTEM + " 도구로 고른 경로의 전체 소요 시간을 확인할 수 있다." + _TOOLS_TAIL
-# 경로 탐색 도구는 경로를 도구가 고른다. 「경로는 직접 고른다」는 이 구성의 뜻과 반대라 넣지 않는다
-SEARCH_SYSTEM = (
-    SYSTEM + " 도구로 역과 두 역 사이의 가장 빠른 경로(환승 상한 반영)를 확인할 수 있다."
-    " 환승 시간은 역과 호선마다 다르다."
-)
-
-
-def make_llm_tools(
-    client=None, tools: list[dict] = FINE_TOOLS, system: str = TOOLS_SYSTEM,
-) -> Callable[[str], Answer]:
-    """질문 문장과 도구 구성을 LLM에 주고, 도구 호출 없는 응답이 올 때까지 되풀이하는 답하는 쪽."""
-    if client is None:
-        import openai
-
-        client = openai.OpenAI()
-
-    def llm_tools(question_text: str) -> Answer:
-        items: list = [{"role": "user", "content": question_text}]
-        tokens = tool_calls = 0
-        tool_log: list[dict] = []
-        while True:
-            resp = client.responses.create(
-                model=MODEL,
-                instructions=system,
-                input=items,
-                tools=tools,
-                text={"format": {"type": "json_schema", "name": "route", "schema": SCHEMA,
-                                 "strict": True}},
-            )
-            usage = resp.usage
-            tokens += usage.input_tokens + usage.output_tokens if usage else 0
-            calls = [i for i in resp.output if i.type == "function_call"]
-            if not calls:
-                break
-            items.extend(resp.output)
-            for c in calls:
-                if tool_calls >= TOOL_CALL_LIMIT:
-                    return Answer(
-                        parse_error=LIMIT_REACHED,
-                        tool_calls=tool_calls, tokens=tokens, raw=resp.output_text,
-                        tool_log=tool_log,
-                    )
-                tool_calls += 1
-                output = call_tool(c.name, c.arguments, tools)
-                tool_log.append({"name": c.name, "arguments": c.arguments, "output": output[:200]})
-                items.append({"type": "function_call_output", "call_id": c.call_id,
-                              "output": output})
-        raw = resp.output_text
-        status = getattr(resp, "status", "completed")
-        if status != "completed":  # 거절·토큰 한도로 끊긴 응답은 JSON 오류와 구분한다
-            return Answer(parse_error=f"응답이 끝나지 않았다({status})", raw=raw,
-                          tokens=tokens, tool_calls=tool_calls, tool_log=tool_log)
-        try:
-            path, seconds, no_route = _parse(raw)
-        except ValueError as e:
-            return Answer(parse_error=str(e), raw=raw, tokens=tokens, tool_calls=tool_calls,
-                          tool_log=tool_log)
-        return Answer(path=path, seconds=seconds, raw=raw, tokens=tokens, tool_calls=tool_calls,
-                      tool_log=tool_log, no_route=no_route)
-
-    return llm_tools
-
-
-@cache
-def _llm() -> Callable[[str], Answer]:
-    return make_llm()
-
-
-@cache
-def _llm_tools() -> Callable[[str], Answer]:
-    return make_llm_tools()
-
-
-@cache
-def _llm_tools_coarse() -> Callable[[str], Answer]:
-    return make_llm_tools(tools=COARSE_TOOLS, system=COARSE_SYSTEM)
-
-
-@cache
-def _llm_tools_search() -> Callable[[str], Answer]:
-    return make_llm_tools(tools=SEARCH_TOOLS, system=SEARCH_SYSTEM)
-
-
-# 답하는 쪽은 질문 문장만 받는다. 구조화된 필드는 채점만 쓴다.
-# llm은 첫 호출 때 client를 만든다 (import만으로 키가 필요하면 안 된다)
+# 답하는 쪽 이름 → 질문 문장을 받는 함수. 질문의 조건 필드는 채점만 쓴다
 ANSWERERS: dict[str, Callable[[str], Answer]] = {
-    "stub": stub,
-    "llm": lambda text: _llm()(text),
-    "llm-tools": lambda text: _llm_tools()(text),
-    "llm-tools-coarse": lambda text: _llm_tools_coarse()(text),
-    "llm-tools-search": lambda text: _llm_tools_search()(text),
+    "stub": answer_with_stub,
+    "llm": LlmAnswerer().answer,
+    "llm-tools": LlmToolsAnswerer(SubwayTools(FINE_TOOLS), TOOLS_SYSTEM).answer,
+    "llm-tools-coarse": LlmToolsAnswerer(SubwayTools(COARSE_TOOLS), COARSE_SYSTEM).answer,
+    "llm-tools-search": LlmToolsAnswerer(SubwayTools(SEARCH_TOOLS), SEARCH_SYSTEM).answer,
 }

@@ -1,120 +1,94 @@
-import heapq
-from dataclasses import dataclass, field
-from itertools import pairwise
+"""정답을 구하고 답을 채점한다."""
 
-from subway_route_agent.answerers import Answer
-from subway_route_agent.graph import Graph, Node
-from subway_route_agent.route import Route
+from subway_route_agent.graph import SubwayGraph, count_line_changes, resolve_alias
+from subway_route_agent.models import Answer, FilledPath, Grade, Question, Route
 
-
-@dataclass
-class Grade:
-    answered: bool
-    correct: bool
-    invented_stations: int = 0
-    invented_time: int = 0
-    filled: int = 0  # 채점이 채운 역 수. 못 채우면 0
-    violations: list[str] = field(default_factory=list)
+TIME_TOLERANCE_SECONDS = 60  # 답이 말한 시간이 실제와 이보다 더 다르면 지어낸 것이다
 
 
-def path_seconds(g: Graph, path: list[Node]) -> int | None:
-    total = 0
-    for a, b in pairwise(path):
-        w = next((w for n, w in g.get(a, []) if n == b), None)
-        if w is None:
+class Grader:
+    """지하철 그래프를 기준으로 질문의 정답을 구하고 답을 채점한다."""
+
+    def __init__(self, graph: SubwayGraph):
+        """채점 기준이 되는 그래프를 정한다.
+
+        Args:
+            graph: 지하철 그래프.
+        """
+        self.graph = graph
+
+    def find_truth(self, question: Question) -> Route | None:
+        """질문의 정답을 구한다.
+
+        Args:
+            question: 질문.
+
+        Returns:
+            환승 상한을 지키는 가장 빠른 경로. 길이 없거나 그 경로로도 도착 시한을 못 맞추면
+            정답 없음(None)이다.
+        """
+        route = self.graph.find_shortest_route(
+            resolve_alias(question.origin), resolve_alias(question.dest), question.max_transfers
+        )
+        if route and question.misses_deadline(route.seconds):
             return None
-        total += w
-    return total
+        return route
+
+    def grade(self, question: Question, answer: Answer, truth: Route | None) -> Grade:
+        """답 하나를 채점한다. 답 경로에서 빠진 중간 역은 채운 뒤에 본다.
+
+        Args:
+            question: 질문.
+            answer: 답하는 쪽의 답.
+            truth: `find_truth`가 구한 정답.
+
+        Returns:
+            채점 결과. 조건을 어기지 않고 소요 시간이 정답과 같으면 맞은 답이다.
+        """
+        if answer.no_route:  # 길이 없다고 답했다. 정답 없음 질문이면 맞고, 아니면 틀리다
+            return Grade(answered=True, correct=truth is None)
+        if not answer.path:
+            return Grade(answered=False, correct=False)
+        checked_path = (
+            self.graph.fill_skipped_stations(answer.path) or FilledPath(answer.path, 0)
+        )
+        actual_seconds = self.graph.calculate_path_seconds(checked_path.nodes)
+        violations = self._find_violations(question, checked_path, actual_seconds)
+        return Grade(
+            answered=True,
+            correct=not violations and truth is not None and actual_seconds == truth.seconds,
+            invented_stations=self._count_invented_stations(answer),
+            invented_time=int(_is_invented_time(answer.seconds, actual_seconds)),
+            filled=checked_path.filled_count,
+            violations=violations,
+        )
+
+    def _find_violations(
+        self, question: Question, path: FilledPath, actual_seconds: int | None
+    ) -> list[str]:
+        """경로가 어긴 조건의 이름을 모은다. actual_seconds가 None이면 끊긴 경로다."""
+        violations = []
+        if path.nodes[0].station != question.origin:
+            violations.append("출발역 다름")
+        if path.nodes[-1].station != question.dest:
+            violations.append("도착역 다름")
+        if actual_seconds is None:
+            violations.append("경로 끊김")
+        max_transfers = question.max_transfers
+        if max_transfers is not None and count_line_changes(path.nodes) > max_transfers:
+            violations.append("환승 초과")
+        if actual_seconds is not None and question.misses_deadline(actual_seconds):
+            violations.append("시한 초과")
+        return violations
+
+    def _count_invented_stations(self, answer: Answer) -> int:
+        """답 경로의 역 중 그래프에 없는 역을 센다."""
+        known_stations = self.graph.stations
+        return sum(node.station not in known_stations for node in answer.path)
 
 
-def _on_line(g: Graph, start: Node, goal: Node) -> list[Node] | None:
-    """start와 goal(같은 호선) 사이, 그 호선 간선만으로 가는 가장 짧은 길. 환승 간선은 안 쓴다."""
-    line = start[1]
-    best = {start: 0}
-    prev: dict[Node, Node] = {}
-    pq = [(0, start)]
-    while pq:
-        sec, node = heapq.heappop(pq)
-        if node == goal:
-            path = [node]
-            while path[-1] != start:
-                path.append(prev[path[-1]])
-            return path[::-1]
-        if sec > best[node]:
-            continue
-        for nxt, w in g.get(node, []):
-            if nxt[1] == line and sec + w < best.get(nxt, float("inf")):
-                best[nxt] = sec + w
-                prev[nxt] = node
-                heapq.heappush(pq, (sec + w, nxt))
-    return None
-
-
-def fill_path(g: Graph, path: list[Node]) -> tuple[list[Node], int] | None:
-    """답 경로에서 이웃하지 않게 붙은 두 노드 사이의 빠진 역을 채운다. (채운 경로, 채운 역 수).
-
-    규칙 1: 같은 호선이면 그 호선 간선만으로 가장 짧은 길. 순환선은 짧은 쪽이다.
-    규칙 2: 호선이 다르고 뒤 역이 앞 호선에도 있으면 갈아타는 역을 한 번만 쓴 것이다.
-    그 밖이거나 데이터에 없는 노드가 있으면 못 채우고 None이다.
-    """
-    out = [path[0]]
-    filled = 0
-    for a, b in pairwise(path):
-        if any(n == b for n, _ in g.get(a, [])):
-            out.append(b)
-            continue
-        if a not in g or b not in g or a == b:
-            return None
-        if a[1] == b[1]:
-            seg = _on_line(g, a, b)
-        else:
-            via = (b[0], a[1])  # 갈아타는 역을 앞 호선으로 한 번 더 쓴다
-            seg = _on_line(g, a, via) if via in g else None
-            if seg is not None:
-                seg.append(b)
-        if seg is None:
-            return None
-        out += seg[1:-1] + [b]
-        filled += len(seg) - 2
-    return out, filled
-
-
-def _minutes(hhmm: str) -> int:
-    h, m = hhmm.split(":")
-    return int(h) * 60 + int(m)
-
-
-def grade(g: Graph, q: dict, ans: Answer, truth: Route | None) -> Grade:
-    if ans.no_route:  # 길이 없다고 답했다. 정답 없음 질문이면 맞고, 아니면 틀리다
-        return Grade(answered=True, correct=truth is None)
-    if not ans.path:
-        return Grade(answered=False, correct=False)
-    stations = {n[0] for n in g}
-    given = [tuple(n) for n in ans.path]
-    fill = fill_path(g, given)
-    path, filled = fill if fill else (given, 0)
-    actual = path_seconds(g, path)
-    v = []
-    if path[0][0] != q["origin"]:
-        v.append("출발역 다름")
-    if path[-1][0] != q["dest"]:
-        v.append("도착역 다름")
-    if actual is None:
-        v.append("경로 끊김")
-    transfers = sum(a[1] != b[1] for a, b in pairwise(path))
-    if q.get("max_transfers") is not None and transfers > q["max_transfers"]:
-        v.append("환승 초과")
-    if actual is not None and q.get("arrive_by") and q.get("depart"):
-        if _minutes(q["depart"]) * 60 + actual > _minutes(q["arrive_by"]) * 60:
-            v.append("시한 초과")
-    invented_time = int(
-        ans.seconds is not None and actual is not None and abs(ans.seconds - actual) > 60
-    )
-    return Grade(
-        answered=True,
-        correct=not v and truth is not None and actual == truth.seconds,
-        invented_stations=sum(s not in stations for s, _ in given),
-        invented_time=invented_time,
-        filled=filled,
-        violations=v,
-    )
+def _is_invented_time(said_seconds: int | None, actual_seconds: int | None) -> bool:
+    """답이 말한 시간이 답 경로의 실제 시간과 허용 범위보다 더 다른지 본다."""
+    if said_seconds is None or actual_seconds is None:
+        return False
+    return abs(said_seconds - actual_seconds) > TIME_TOLERANCE_SECONDS

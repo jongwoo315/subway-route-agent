@@ -9,7 +9,7 @@
   "repository": {
    "url": "https://github.com/jongwoo315/subway-route-agent",
    "provider": "github",
-   "revision": "61b447a54c6fcc0ef36930f4f3a2201d7159035b"
+   "revision": "740772068ffe92884c140f6f075e2f37a6a513c9"
   }
  },
  "lanes": [
@@ -53,7 +53,7 @@
    "sources": [
     {
      "path": "src/subway_route_agent/data.py",
-     "line": 21,
+     "line": 12,
      "label": "load_rows"
     }
    ]
@@ -63,7 +63,7 @@
    "lane": "input",
    "col": 1,
    "type": "database",
-   "label": "questions.json",
+   "label": "질문 파일",
    "sublabel": "질문 10개",
    "tag": "그대로",
    "sources": [
@@ -78,14 +78,14 @@
    "lane": "truth",
    "col": 1,
    "type": "backend",
-   "label": "build_graph",
+   "label": "지하철 그래프 만들기",
    "sublabel": "환승 = 데이터 값",
    "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/graph.py",
-     "line": 27,
-     "label": "build_graph"
+     "line": 42,
+     "label": "SubwayGraph.from_rows"
     }
    ]
   },
@@ -94,19 +94,19 @@
    "lane": "truth",
    "col": 2,
    "type": "backend",
-   "label": "shortest",
+   "label": "정답 구하기",
    "sublabel": "시한을 못 맞추면 정답 없음",
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/cli.py",
-     "line": 32,
-     "label": "truth_for"
+     "path": "src/subway_route_agent/grade.py",
+     "line": 20,
+     "label": "Grader.find_truth"
     },
     {
-     "path": "src/subway_route_agent/route.py",
-     "line": 14,
-     "label": "shortest"
+     "path": "src/subway_route_agent/graph.py",
+     "line": 64,
+     "label": "find_shortest_route"
     }
    ]
   },
@@ -115,13 +115,13 @@
    "lane": "answer",
    "col": 2,
    "type": "frontend",
-   "label": "stub",
-   "sublabel": "빈 답. 기본값",
+   "label": "빈 답 (stub)",
+   "sublabel": "LLM 없이 도는 기본값",
    "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/answerers.py",
-     "line": 21
+     "line": 149
     }
    ]
   },
@@ -130,18 +130,18 @@
    "lane": "grade",
    "col": 3,
    "type": "security",
-   "label": "grade",
+   "label": "채점",
    "sublabel": "「길 없음」 답은 정답 없음 질문에서 맞음",
    "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/grade.py",
-     "line": 87
+     "line": 37
     },
     {
-     "path": "src/subway_route_agent/grade.py",
-     "line": 53,
-     "label": "fill_path"
+     "path": "src/subway_route_agent/graph.py",
+     "line": 100,
+     "label": "fill_skipped_stations"
     }
    ]
   },
@@ -156,8 +156,8 @@
    "sources": [
     {
      "path": "src/subway_route_agent/report.py",
-     "line": 67,
-     "label": "render"
+     "line": 17,
+     "label": "AnswererReport"
     }
    ]
   },
@@ -166,13 +166,13 @@
    "lane": "answer",
    "col": 3,
    "type": "frontend",
-   "label": "llm — LLM 혼자",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM 혼자",
+   "sublabel": "질문 문장만 받는다",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/answerers.py",
-     "line": 33,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 7,
      "label": "SYSTEM"
     }
    ]
@@ -188,7 +188,7 @@
    "sources": [
     {
      "path": "src/subway_route_agent/cli.py",
-     "line": 81
+     "line": 211
     }
    ]
   },
@@ -203,7 +203,7 @@
    "sources": [
     {
      "path": "tests/test_route.py",
-     "line": 63,
+     "line": 65,
      "label": "_csv_seconds"
     }
    ]
@@ -213,19 +213,19 @@
    "lane": "answer",
    "col": 4,
    "type": "frontend",
-   "label": "llm-tools — 잘게 나눈 도구",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM + 잘게 나눈 도구",
+   "sublabel": "경로를 LLM이 고른다",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/answerers.py",
-     "line": 132,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 23,
      "label": "TOOLS_SYSTEM"
     },
     {
      "path": "src/subway_route_agent/answerers.py",
-     "line": 143,
-     "label": "make_llm_tools"
+     "line": 89,
+     "label": "LlmToolsAnswerer"
     }
    ]
   },
@@ -239,8 +239,8 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/tools.py",
-     "line": 186,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 76,
      "label": "FINE_TOOLS"
     }
    ]
@@ -251,18 +251,18 @@
    "col": 5,
    "type": "security",
    "label": "비교 리포트",
-   "sublabel": "[바뀜] 답하는 쪽 셋이면 짝마다 평균 차이",
-   "tag": "조건 바뀜",
+   "sublabel": "답하는 쪽 셋이면 짝마다 평균 차이",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/report.py",
-     "line": 212,
-     "label": "render_compare"
+     "path": "src/subway_route_agent/compare_report.py",
+     "line": 84,
+     "label": "CompareReport"
     },
     {
-     "path": "src/subway_route_agent/report.py",
-     "line": 182,
-     "label": "_diff_lines"
+     "path": "src/subway_route_agent/compare_report.py",
+     "line": 254,
+     "label": "_build_difference_lines"
     }
    ]
   },
@@ -277,7 +277,7 @@
    "sources": [
     {
      "path": "src/subway_route_agent/data.py",
-     "line": 31,
+     "line": 28,
      "label": "load_transfers"
     }
    ]
@@ -287,13 +287,13 @@
    "lane": "answer",
    "col": 5,
    "type": "frontend",
-   "label": "llm-tools-coarse",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM + 크게 묶은 도구",
+   "sublabel": "경로를 LLM이 고른다",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/answerers.py",
-     "line": 135,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 26,
      "label": "COARSE_SYSTEM"
     }
    ]
@@ -303,18 +303,18 @@
    "lane": "tool",
    "col": 5,
    "type": "backend",
-   "label": "route_seconds 1개",
+   "label": "크게 묶은 도구 1개",
    "sublabel": "경로 → 전체 소요 시간 또는 오류",
    "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/tools.py",
-     "line": 116,
+     "line": 141,
      "label": "route_seconds"
     },
     {
-     "path": "src/subway_route_agent/tools.py",
-     "line": 216,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 106,
      "label": "COARSE_TOOLS"
     }
    ]
@@ -324,18 +324,18 @@
    "lane": "answer",
    "col": 1,
    "type": "frontend",
-   "label": "llm-tools-search",
-   "sublabel": "[새로] 경로 탐색 도구",
-   "tag": "새로 생김",
+   "label": "LLM + 경로 탐색 도구",
+   "sublabel": "경로를 도구가 고른다",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/subway_route_agent/answerers.py",
-     "line": 137,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 28,
      "label": "SEARCH_SYSTEM"
     },
     {
      "path": "src/subway_route_agent/answerers.py",
-     "line": 226
+     "line": 209
     }
    ]
   },
@@ -344,18 +344,18 @@
    "lane": "tool",
    "col": 1,
    "type": "backend",
-   "label": "find_station + shortest_route",
-   "sublabel": "[새로] 출발·도착·환승 상한 → 가장 빠른 경로",
-   "tag": "새로 생김",
+   "label": "경로 탐색 도구 2개",
+   "sublabel": "출발·도착·환승 상한 → 가장 빠른 경로",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/tools.py",
-     "line": 143,
+     "line": 171,
      "label": "shortest_route"
     },
     {
-     "path": "src/subway_route_agent/tools.py",
-     "line": 229,
+     "path": "src/subway_route_agent/prompts.py",
+     "line": 119,
      "label": "SEARCH_TOOLS"
     }
    ]
@@ -502,9 +502,9 @@
    "dot": "cyan",
    "title": "읽는 법",
    "items": [
-    "[새로]·[바뀜]은 PR #7(main) 대비 이번 PR #8이 바꾼 단계다",
-    "경로 탐색 도구는 정답과 같은 route.shortest를 부른다. 경로를 고르는 일을 도구가 한다",
-    "시한 비교 문장은 공통 SYSTEM에 들어가 LLM 혼자와 세 도구 구성 모두에 걸린다"
+    "PR #9는 코드 구조와 이름만 바꿨다. 단계와 화살표는 PR #8(main)과 같다",
+    "경로 탐색 도구는 정답을 구하는 메서드를 그대로 부른다. 경로를 고르는 일을 도구가 한다",
+    "시한 비교 문장은 LLM을 쓰는 네 구성의 지시문에 모두 있다"
    ]
   }
  ]

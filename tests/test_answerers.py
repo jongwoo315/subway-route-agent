@@ -1,12 +1,13 @@
 import json
 
-from subway_route_agent.answerers import ANSWERERS, Answer, stub
-from subway_route_agent.data import ROOT
+from subway_route_agent.answerers import ANSWERERS, answer_with_stub
+from subway_route_agent.constants import ROOT
+from subway_route_agent.models import Answer
 
 
 def test_stub_returns_empty_answer_for_any_text():
     for text in ["강남에서 홍대입구까지", "", "아무 문장"]:
-        a = stub(text)
+        a = answer_with_stub(text)
         assert a == Answer(path=[], seconds=None, tool_calls=0)
         assert (a.parse_error, a.tokens, a.raw) == (None, 0, None)
 

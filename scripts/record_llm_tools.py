@@ -4,43 +4,60 @@
 """
 
 import json
-from pathlib import Path
+from types import SimpleNamespace
 
 import openai
 
-from subway_route_agent.answerers import make_llm_tools
+from subway_route_agent.answerers import LlmToolsAnswerer
+from subway_route_agent.constants import QUESTIONS, ROOT
+from subway_route_agent.prompts import FINE_TOOLS, TOOLS_SYSTEM
+from subway_route_agent.tools import SubwayTools
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "tests" / "fixtures" / "llm_tools_responses.json"
 QUESTION_IDS = ("q4", "q10")
 
 
-class Recorder:
-    """client.responses.create가 돌려준 응답을 dict로 쌓는다."""
+class RecordingClient:
+    """OpenAI client 대신 넣는다. 요청을 그대로 넘기고 돌아온 응답을 dict로 쌓는다."""
 
-    def __init__(self, client):
+    def __init__(self, client: openai.OpenAI):
+        """요청을 넘길 client를 정한다.
+
+        Args:
+            client: 실제 OpenAI client.
+        """
         self.records: list[dict] = []
-        self.responses = type("R", (), {"create": self._create})()
+        self.responses = SimpleNamespace(create=self._create)  # client.responses.create 자리
         self._client = client
 
-    def _create(self, **kwargs):
-        resp = self._client.responses.create(**kwargs)
-        record = resp.model_dump()
-        record["output_text"] = resp.output_text  # 속성이라 model_dump에 없다
+    def _create(self, **request):
+        """요청을 보내고 응답을 기록한다."""
+        response = self._client.responses.create(**request)
+        record = response.model_dump()
+        record["output_text"] = response.output_text  # 속성이라 model_dump에 없다
         self.records.append(record)
-        return resp
+        return response
 
 
 def main() -> None:
-    questions = json.loads((ROOT / "data" / "questions.json").read_text(encoding="utf-8"))
+    """질문마다 응답을 녹화해 fixture 파일을 새로 쓴다."""
+    questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
     client = openai.OpenAI()
     recorded = {}
-    for q in (q for q in questions if q["id"] in QUESTION_IDS):
-        rec = Recorder(client)
-        ans = make_llm_tools(rec)(q["text"])
-        recorded[q["id"]] = {"responses": rec.records, "tool_calls": ans.tool_calls,
-                             "tokens": ans.tokens, "parse_error": ans.parse_error}
-        print(q["id"], "도구 호출", ans.tool_calls, "토큰", ans.tokens, ans.parse_error)
+    for question in questions:
+        if question["id"] not in QUESTION_IDS:
+            continue
+        recording_client = RecordingClient(client)
+        answerer = LlmToolsAnswerer(SubwayTools(FINE_TOOLS), TOOLS_SYSTEM, recording_client)
+        answer = answerer.answer(question["text"])
+        recorded[question["id"]] = {
+            "responses": recording_client.records,
+            "tool_calls": answer.tool_calls,
+            "tokens": answer.tokens,
+            "parse_error": answer.parse_error,
+        }
+        print(question["id"], "도구 호출", answer.tool_calls, "토큰", answer.tokens,
+              answer.parse_error)
     OUT.write_text(json.dumps(recorded, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
