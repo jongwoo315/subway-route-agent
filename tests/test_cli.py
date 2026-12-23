@@ -1,11 +1,11 @@
 import json
 
 from subway_route_agent.cli import main
-from subway_route_agent.compare_report import COMPARE_COLUMNS, CompareReport
 from subway_route_agent.constants import QUESTIONS
-from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.evaluation.compare_report import COMPARE_COLUMNS, CompareReport
+from subway_route_agent.evaluation.report import AnswererReport, format_path, format_seconds
 from subway_route_agent.models import Answer, Grade, Node, Result, Route, Row
-from subway_route_agent.report import AnswererReport, format_path, format_seconds
+from subway_route_agent.network.graph import SubwayGraph
 
 NO_TRUTH = {"q6", "q7"}
 
@@ -196,7 +196,7 @@ GOOD_PATH = [Node(st, seg["line"]) for seg in _Q1["hand_path"] for st in seg["st
 def _fake_answerers(monkeypatch, tmp_path):
     """API 없이 도는 가짜 답하는 쪽. good은 q1 직접 계산한 경로를 모든 질문에 말한다."""
     from subway_route_agent import cli
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     monkeypatch.setattr(cli, "REPORT_DIR", tmp_path / "reports")
     monkeypatch.setitem(ANSWERERS, "good", lambda text: Answer(
@@ -254,7 +254,7 @@ def test_compare_marks_broken_path_and_empty_answer_and_times(monkeypatch, tmp_p
 def test_compare_shows_filled_path_time_not_broken_for_filled_correct_answer(
     monkeypatch, tmp_path
 ):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setitem(ANSWERERS, "gap", lambda text: Answer(
@@ -266,7 +266,7 @@ def test_compare_shows_filled_path_time_not_broken_for_filled_correct_answer(
 
 def test_compare_head_counts_calls_tokens_seconds_match_and_limit(monkeypatch, tmp_path):
     from subway_route_agent import cli
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
     from subway_route_agent.constants import LIMIT_REACHED
 
     reports = _fake_answerers(monkeypatch, tmp_path)
@@ -316,7 +316,7 @@ def test_llm_tools_without_key_exits_2_before_any_report(monkeypatch, tmp_path, 
 
 
 def test_llm_tools_report_names_model_and_tools(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
     from subway_route_agent.constants import MODEL
 
     reports = _fake_answerers(monkeypatch, tmp_path)
@@ -335,7 +335,7 @@ def test_api_error_in_second_answerer_keeps_first_raw_and_writes_no_report(
 ):
     import openai
 
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
 
@@ -509,7 +509,7 @@ def test_compare_head_does_not_count_no_route_answer_as_correct_without_filling(
 
 
 def test_raw_file_has_tool_log(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     log = [{"name": "find_station", "arguments": "{}", "output": "{}"}]
@@ -565,7 +565,7 @@ def test_repeat_must_be_at_least_one():
 def test_repeat_runs_each_answerer_that_many_times_and_splits_raw_by_round(
     monkeypatch, tmp_path
 ):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     calls = []
@@ -589,7 +589,7 @@ def test_repeat_with_one_answerer_still_splits_raw_by_round(monkeypatch, tmp_pat
 
 
 def test_single_answerer_report_uses_the_last_round(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     seen = iter(range(100))
@@ -625,7 +625,7 @@ def test_repeat_two_compare_has_per_round_metric_table_and_range_rows(monkeypatc
 
 
 def test_repeat_two_question_table_counts_hits_and_tool_calls_per_round(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     rounds = iter([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5])
@@ -684,7 +684,7 @@ def test_render_compare_one_round_keeps_current_question_columns_and_has_no_rang
 
 
 def test_compare_head_names_both_tool_sets_and_coarse_limit_only_when_present():
-    from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS
+    from subway_route_agent.answering.prompts import COARSE_TOOLS, FINE_TOOLS
 
     g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)]]
@@ -699,7 +699,7 @@ def test_compare_head_names_both_tool_sets_and_coarse_limit_only_when_present():
 
 
 def test_coarse_report_names_its_tools(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
     from subway_route_agent.constants import MODEL
 
     reports = _fake_answerers(monkeypatch, tmp_path)
@@ -720,7 +720,7 @@ def test_coarse_without_key_exits_2(monkeypatch, tmp_path, capsys):
 def test_api_error_in_round_two_keeps_round_one_raw_and_writes_no_report(monkeypatch, tmp_path):
     import openai
 
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     seen = []
@@ -781,7 +781,7 @@ def test_render_compare_two_answerers_diff_lines_unchanged():
 
 
 def test_render_compare_three_answerers_head_names_three_tool_sets_and_search_note():
-    from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS, SEARCH_TOOLS
+    from subway_route_agent.answering.prompts import COARSE_TOOLS, FINE_TOOLS, SEARCH_TOOLS
 
     text = _three_answerer_text()
     for tools in (FINE_TOOLS, COARSE_TOOLS, SEARCH_TOOLS):
@@ -810,7 +810,7 @@ def test_render_compare_two_tool_sets_with_search_still_names_both_configs():
 
 
 def test_search_report_names_its_tools(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.answering.answerers import ANSWERERS
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")

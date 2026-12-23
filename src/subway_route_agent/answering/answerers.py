@@ -6,10 +6,7 @@ from dataclasses import replace
 
 import openai
 
-from subway_route_agent.constants import LIMIT_REACHED, MODEL, TOOL_CALL_LIMIT
-from subway_route_agent.errors import AnswerParseError
-from subway_route_agent.models import Answer, Node
-from subway_route_agent.prompts import (
+from subway_route_agent.answering.prompts import (
     COARSE_SYSTEM,
     COARSE_TOOLS,
     FINE_TOOLS,
@@ -19,7 +16,10 @@ from subway_route_agent.prompts import (
     SYSTEM,
     TOOLS_SYSTEM,
 )
-from subway_route_agent.tools import SubwayTools
+from subway_route_agent.answering.tools import SubwayTools
+from subway_route_agent.constants import LIMIT_REACHED, MODEL, TOOL_CALL_LIMIT
+from subway_route_agent.errors import AnswerParseError
+from subway_route_agent.models import Answer, Node
 
 TOOL_LOG_OUTPUT_LENGTH = 200  # 도구 호출 기록에 남기는 결과 글자 수
 

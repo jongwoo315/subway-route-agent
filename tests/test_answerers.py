@@ -1,6 +1,6 @@
 import json
 
-from subway_route_agent.answerers import ANSWERERS, answer_with_stub
+from subway_route_agent.answering.answerers import ANSWERERS, answer_with_stub
 from subway_route_agent.constants import ROOT
 from subway_route_agent.models import Answer
 

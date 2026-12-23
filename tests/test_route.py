@@ -5,10 +5,10 @@ from itertools import pairwise
 import pytest
 
 from subway_route_agent.constants import ROOT
-from subway_route_agent.data import load_rows
-from subway_route_agent.grade import Grader
-from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.evaluation.grade import Grader
 from subway_route_agent.models import Node, Question, Row
+from subway_route_agent.network.data import load_rows
+from subway_route_agent.network.graph import SubwayGraph
 
 ROWS = load_rows()
 REAL = SubwayGraph.from_rows(ROWS)

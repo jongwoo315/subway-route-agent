@@ -3,10 +3,10 @@ import json
 import pytest
 
 from subway_route_agent.constants import QUESTIONS
-from subway_route_agent.data import load_rows
-from subway_route_agent.grade import Grader
-from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.evaluation.grade import Grader
 from subway_route_agent.models import Answer, Node, Question, Row
+from subway_route_agent.network.data import load_rows
+from subway_route_agent.network.graph import SubwayGraph
 
 ROWS = [
     Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600),

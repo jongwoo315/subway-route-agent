@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from subway_route_agent.answerers import parse_answer
+from subway_route_agent.answering.answerers import parse_answer
 from subway_route_agent.constants import QUESTIONS
-from subway_route_agent.data import load_rows
 from subway_route_agent.errors import AnswerParseError
-from subway_route_agent.grade import Grader
-from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.evaluation.grade import Grader
 from subway_route_agent.models import Answer, Question
+from subway_route_agent.network.data import load_rows
+from subway_route_agent.network.graph import SubwayGraph
 
 FIXTURES = Path(__file__).parent / "fixtures" / "gate188"
 G = SubwayGraph.from_rows(load_rows())

@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from subway_route_agent.answerers import ANSWERERS, LlmAnswerer
+from subway_route_agent.answering.answerers import ANSWERERS, LlmAnswerer
+from subway_route_agent.answering.prompts import SCHEMA, SYSTEM
 from subway_route_agent.cli import main
 from subway_route_agent.constants import MODEL, ROOT
 from subway_route_agent.models import Answer, Node
-from subway_route_agent.prompts import SCHEMA, SYSTEM
 
 
 def build_llm_answer(client):

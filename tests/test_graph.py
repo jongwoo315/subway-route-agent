@@ -1,6 +1,6 @@
-from subway_route_agent.data import load_rows
-from subway_route_agent.graph import TRANSFER_SECONDS, SubwayGraph
 from subway_route_agent.models import Node, Row, TransferDirection
+from subway_route_agent.network.data import load_rows
+from subway_route_agent.network.graph import TRANSFER_SECONDS, SubwayGraph
 
 
 def _edges(g, node):
@@ -87,7 +87,7 @@ def test_transfer_without_data_stays_180():
 
 
 def test_count_transfers_on_real_graph():
-    from subway_route_agent.data import load_transfers
+    from subway_route_agent.network.data import load_transfers
 
     g = SubwayGraph.from_rows(load_rows())
     c = g.count_transfers(load_transfers())

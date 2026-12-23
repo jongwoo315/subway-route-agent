@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import openai
 
-from subway_route_agent.answerers import LlmToolsAnswerer
+from subway_route_agent.answering.answerers import LlmToolsAnswerer
+from subway_route_agent.answering.prompts import FINE_TOOLS, TOOLS_SYSTEM
+from subway_route_agent.answering.tools import SubwayTools
 from subway_route_agent.constants import QUESTIONS, ROOT
-from subway_route_agent.prompts import FINE_TOOLS, TOOLS_SYSTEM
-from subway_route_agent.tools import SubwayTools
 
 OUT = ROOT / "tests" / "fixtures" / "llm_tools_responses.json"
 QUESTION_IDS = ("q4", "q10")
