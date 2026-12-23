@@ -49,7 +49,7 @@
 | 클래스 | 지금 함수 → 메서드 |
 | --- | --- |
 | `SubwayGraph(edges)` | `build_graph` → `from_rows` · `shortest` → `find_shortest_route` · `_on_line` → `find_path_on_line` · `fill_path` → `fill_skipped_stations` · `path_seconds` → `calculate_path_seconds` · `count_transfers` → `count_transfers` |
-| `SubwayTools(definitions)` | 도구 함수 6개는 LLM이 부르는 이름 그대로 메서드가 된다 · `call_tool` → `call` · 전역 `_graph()`·`_rows()` → 처음 쓸 때 읽는 속성 `graph`·`rows` |
+| `SubwayTools(definitions)` | 도구 함수 6개는 LLM이 부르는 이름 그대로 메서드가 된다 · `call_tool` → `call_tool` · 전역 `_graph()`·`_rows()` → 처음 쓸 때 읽는 속성 `graph`·`rows` |
 | `LlmAnswerer(system, client)` | `make_llm` → `answer` |
 | `LlmToolsAnswerer(tools, system, client)` | `make_llm_tools` → `answer`. `LlmAnswerer`를 상속해 요청·응답 읽기를 같이 쓴다. `_llm`·`_llm_tools`·`_llm_tools_coarse`·`_llm_tools_search`는 없어진다 |
 | `Grader(graph)` | `cli.truth_for` → `find_truth` · `grade` → `grade` |
@@ -68,28 +68,28 @@
 
 | 규칙 | 걸린 곳 | 계획 | 결과 |
 | --- | --- | --- | --- |
-| 이름: 동사 + 대상, 넓은 동사 금지 | `make_llm`, `make_llm_tools`, `stub`, `shortest`, `render_compare` | 위 표대로 바꾼다. 도구 메서드(`line_stations` 등)는 LLM이 보는 이름이라 그대로 둔다 | |
-| 이름: 한 글자 파라미터·변수 금지 | 파라미터 19, 대입 28, 반복 변수 26 | 모두 바꾼다 | |
-| 이름: 반환값 변수·필드가 무엇인지 보인다 | `v`, `c`, `bad`, `off`, `per`, `rs`, `fill`, `cap` | 바꾼다. 필드 이름(`Answer.path` 등)은 `docs/concepts.md`에 있는 말이라 그대로 둔다 | |
-| 모듈: 한 모듈 한 역할 | `cli.py`(정답 계산), `answerers.py`(지시문), `tools.py`(도구 설명), `report.py`(리포트 두 가지) | 위 표대로 나눈다 | |
-| 모듈: 예외·타입·상수는 전용 모듈 | `ValueError` 8곳, dataclass 6개가 여섯 파일에 흩어짐 | `errors.py`·`models.py`·`constants.py` | |
-| 모듈: 공통 함수는 `utils/` | 없음 | 만들지 않는다. 여러 모듈이 쓰는 함수가 남지 않는다 | |
-| 모듈: `_` 함수를 밖에서 import 금지 | `grade._minutes`, 테스트의 `_graph`·`_parse`·`_minutes` | 없앤다 | |
-| 모듈: 같은 함수 두 개 금지 | `cli._graph_name` = `tools._name`, `cli.TOOL_SETS` = `report.TOOL_CONFIGS`, 한 호선 다익스트라 두 개(`_on_line`, `travel_seconds`) | 하나씩만 남긴다 | |
-| 모듈: 하위 폴더는 기능별 | 하위 폴더 없음 | 만들지 않는다. 파일 12개를 한 폴더에 둔다 | |
-| 클래스: 같은 인자를 받는 함수는 메서드로 | `g`를 받는 함수 9개 등 | 위 표대로 | |
-| 클래스: 데이터 묶음은 dataclass로 통일 | `Node` tuple, 질문 dict, `(역, 호선, 호선)` tuple, `_parse`·`fill_path`의 tuple 반환 | dataclass로 바꾼다 | |
-| 클래스 안 순서 | 클래스에 메서드가 없었다 | 클래스 변수 → `__init__` → public → private | |
-| 파일 안 순서: 부르는 쪽이 위 | 45/47쌍 | 뒤집는다 | |
-| 파일 안 순서: 상수는 맨 위 | `answerers`·`cli`·`report`·`tools`의 상수 29개 | 맨 위나 전용 모듈로 | |
-| 함수: 안 쓰는 파라미터 | `stub(question_text)` | `_question_text`로 바꾸고 이유를 적는다 | |
-| 함수: 안쪽 함수 | `make_llm`, `make_llm_tools` | 메서드로 | |
-| 예외: 직접 만든 예외 | `_parse` 7곳, `load_transfers` 1곳 | `AnswerParseError`, `TransferDataError` | |
-| 예외: `assert`, 넓은 `except` | 없음 | — | |
-| python: ruff 규칙 | 설정이 이미 같다 | — | |
-| python: comprehension은 `for` 하나·조건 하나 | `cli.py:91`, `report.py:264`, `report.py:276` | 반복문으로 | |
-| python: 빈 컨테이너, 문자열 `+=`, 줄바꿈 | 없음 (`+=` 1건은 리스트) | — | |
-| docstring: Google style | 0개 | public 함수·클래스·메서드 전부 | |
+| 이름: 동사 + 대상, 넓은 동사 금지 | `make_llm`, `make_llm_tools`, `stub`, `shortest`, `render_compare` | 위 표대로 바꾼다. 도구 메서드(`line_stations` 등)는 LLM이 보는 이름이라 그대로 둔다 | 고침. 예외: 도구 메서드 6개와 값을 읽는 `@property`(명사). `answer`·`grade`·`render`는 클래스 이름과 인자가 대상을 말해서 동사만 썼다(`Grader.grade(question, answer, truth)`). `misses_deadline`은 `is_` 대신 뜻이 드러나는 동사를 썼다 |
+| 이름: 한 글자 파라미터·변수 금지 | 파라미터 19, 대입 28, 반복 변수 26 | 모두 바꾼다 | 고침. `src`·`scripts` 기준 파라미터 0, 대입 0, 반복 변수 0. 테스트에는 남아 있다 |
+| 이름: 반환값 변수·필드가 무엇인지 보인다 | `v`, `c`, `bad`, `off`, `per`, `rs`, `fill`, `cap` | 바꾼다. 필드 이름(`Answer.path` 등)은 `docs/concepts.md`에 있는 말이라 그대로 둔다 | 고침 |
+| 모듈: 한 모듈 한 역할 | `cli.py`(정답 계산), `answerers.py`(지시문), `tools.py`(도구 설명), `report.py`(리포트 두 가지) | 위 표대로 나눈다 | 고침. `report.py`는 두 리포트가 같이 쓰는 표시 형식과 `RoundStats`도 갖는다. `compare_report.py`가 가져다 쓴다 |
+| 모듈: 예외·타입·상수는 전용 모듈 | `ValueError` 8곳, dataclass 6개가 여섯 파일에 흩어짐 | `errors.py`·`models.py`·`constants.py` | 고침 |
+| 모듈: 공통 함수는 `utils/` | 없음 | 만들지 않는다 | 만들지 않음. 여러 모듈이 쓰는 함수(`resolve_alias`·`count_line_changes`, 표시 형식 `format_*`)는 `Node`나 리포트에 딸린 것이라 `graph.py`·`report.py`에 둔다 |
+| 모듈: `_` 함수를 밖에서 import 금지 | `grade._minutes`, 테스트의 `_graph`·`_parse`·`_minutes` | 없앤다 | 고침. 0곳 |
+| 모듈: 같은 함수 두 개 금지 | `cli._graph_name` = `tools._name`, `cli.TOOL_SETS` = `report.TOOL_CONFIGS`, 한 호선 다익스트라 두 개(`_on_line`, `travel_seconds`) | 하나씩만 남긴다 | 고침. 두 `main`은 서로 다른 명령의 진입점이라 이름만 같다 |
+| 모듈: 하위 폴더는 기능별 | 하위 폴더 없음 | 만들지 않는다. 파일 12개를 한 폴더에 둔다 | 만들지 않음 |
+| 클래스: 같은 인자를 받는 함수는 메서드로 | `g`를 받는 함수 9개 등 | 위 표대로 | 고침. 모듈 함수 53 → 30, 메서드 0 → 85. 결과 목록을 받아 세는 함수 12개는 `RoundStats`로 묶었다(plan에 없던 클래스) |
+| 클래스: 데이터 묶음은 dataclass로 통일 | `Node` tuple, 질문 dict, `(역, 호선, 호선)` tuple, `_parse`·`fill_path`의 tuple 반환 | dataclass로 바꾼다 | 고침. tuple은 바로 두 이름으로 푸는 것만 남는다: 간선 `(이웃, 초)`, `find_missing_stations`의 `(질문 id, 역)`, `BRANCH_HEADS`의 키. `tool_log`는 JSON 파일에 그대로 쓰는 기록이라 dict 목록으로 둔다 |
+| 클래스 안 순서 | 클래스에 메서드가 없었다 | 클래스 변수 → `__init__` → public → private | 지킴 |
+| 파일 안 순서: 부르는 쪽이 위 | 45/47쌍 | 뒤집는다 | 고침. 모듈 함수 0쌍(변경 전 45). `main`은 규칙대로 맨 아래. 메서드는 public → private 순서가 먼저라, private인 `_find_segment`가 위의 public 메서드를 부른다 |
+| 파일 안 순서: 상수는 맨 위 | `answerers`·`cli`·`report`·`tools`의 상수 29개 | 맨 위나 전용 모듈로 | 고침. 예외 6개: `ANSWERERS`·`METRICS`·도구 정의 3벌·`TOOL_SETS`는 위에 정의한 클래스나 함수를 불러서 만들므로 그 아래에 있다 |
+| 함수: 안 쓰는 파라미터 | `stub(question_text)` | `_question_text`로 바꾸고 이유를 적는다 | 고침 |
+| 함수: 안쪽 함수 | `make_llm`, `make_llm_tools` | 메서드로 | 고침. 0개 |
+| 예외: 직접 만든 예외 | `_parse` 7곳, `load_transfers` 1곳 | `AnswerParseError`, `TransferDataError` | 고침. 두 예외 모두 `ValueError`를 상속해 `ValueError`로 잡던 코드도 그대로 돈다 |
+| 예외: `assert`, 넓은 `except` | 없음 | — | 없음 |
+| python: ruff 규칙 | 설정이 이미 같다 | — | 통과 |
+| python: comprehension은 `for` 하나·조건 하나 | `cli.py:91`, `report.py:264`, `report.py:276` | 반복문으로 | 고침 |
+| python: 빈 컨테이너, 문자열 `+=`, 줄바꿈 | 없음 (`+=` 1건은 리스트) | — | 없음 |
+| docstring: Google style | 0개 | public 함수·클래스·메서드 전부 | 고침. docstring 없는 public 함수·클래스 0개 |
 
 ## Task
 
@@ -103,6 +103,8 @@
 
 Task마다 테스트와 ruff가 통과한 뒤 커밋한다.
 
+실제로는 Task 1~5를 커밋 하나로 묶었다. `Node`와 `SubwayGraph`가 모든 파일에 걸려 있어 나누면 테스트가 깨진 커밋이 남는다.
+
 ## 동작 비교
 
 변경 전 코드(main `ceee712`)를 scratchpad에 따로 두고 같은 입력을 넣어 비교한다. OpenAI는 부르지 않는다.
@@ -112,6 +114,10 @@ Task마다 테스트와 ruff가 통과한 뒤 커밋한다.
 - 그래프: 간선 전부, 모든 역 쌍의 한 호선 구간 시간, 최단 경로와 경로가 지나는 역
 - 채점: `tests/fixtures/gate188`의 실제 LLM 답
 - 리포트: stub 리포트, 녹화 응답 재생 리포트, 비교 리포트(회차 1·3). 응답 시간 값만 빼고 비교한다
+
+결과: `src`와 변경 전 코드에 같은 입력 약 4만 개를 넣어 비교했고 다른 값은 1개다. `--repeat x`처럼 숫자가 아닌 값을 주면 argparse가 내부 함수 이름을 오류 문구에 넣어 `invalid _repeat value`가 `invalid _parse_repeat value`로 바뀐다. 종료 코드 2는 같다.
+
+비교에 없는 입력에서 다른 것: 질문 파일에 `"hand_seconds": null`이 있으면 변경 전에는 직접 계산한 값이 있는 것으로 셌고 지금은 세지 않는다. 질문에 `text`나 `max_transfers`가 빠지면 역 검사보다 먼저 `KeyError`로 끝난다. 지금 질문 파일에는 둘 다 없다.
 
 ## 이번에 안 하는 것
 
