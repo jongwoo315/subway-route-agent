@@ -63,7 +63,7 @@
    "lane": "input",
    "col": 1,
    "type": "database",
-   "label": "questions.json",
+   "label": "질문 파일",
    "sublabel": "질문 10개",
    "tag": "그대로",
    "sources": [
@@ -94,7 +94,7 @@
    "lane": "truth",
    "col": 2,
    "type": "backend",
-   "label": "shortest",
+   "label": "정답 구하기",
    "sublabel": "시한을 못 맞추면 정답 없음",
    "tag": "그대로",
    "sources": [
@@ -115,8 +115,8 @@
    "lane": "answer",
    "col": 2,
    "type": "frontend",
-   "label": "stub",
-   "sublabel": "빈 답. 기본값",
+   "label": "빈 답 (stub)",
+   "sublabel": "LLM 없이 도는 기본값",
    "tag": "그대로",
    "sources": [
     {
@@ -130,7 +130,7 @@
    "lane": "grade",
    "col": 3,
    "type": "security",
-   "label": "grade",
+   "label": "채점",
    "sublabel": "「길 없음」 답은 정답 없음 질문에서 맞음",
    "tag": "그대로",
    "sources": [
@@ -166,9 +166,9 @@
    "lane": "answer",
    "col": 3,
    "type": "frontend",
-   "label": "llm — LLM 혼자",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM 혼자",
+   "sublabel": "질문 문장만 받는다",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/prompts.py",
@@ -213,9 +213,9 @@
    "lane": "answer",
    "col": 4,
    "type": "frontend",
-   "label": "llm-tools — 잘게 나눈 도구",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM + 잘게 나눈 도구",
+   "sublabel": "경로를 LLM이 고른다",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/prompts.py",
@@ -251,8 +251,8 @@
    "col": 5,
    "type": "security",
    "label": "비교 리포트",
-   "sublabel": "[바뀜] 답하는 쪽 셋이면 짝마다 평균 차이",
-   "tag": "조건 바뀜",
+   "sublabel": "답하는 쪽 셋이면 짝마다 평균 차이",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/compare_report.py",
@@ -287,9 +287,9 @@
    "lane": "answer",
    "col": 5,
    "type": "frontend",
-   "label": "llm-tools-coarse",
-   "sublabel": "[바뀜] 지시문에 시한 비교 문장",
-   "tag": "조건 바뀜",
+   "label": "LLM + 크게 묶은 도구",
+   "sublabel": "경로를 LLM이 고른다",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/prompts.py",
@@ -303,7 +303,7 @@
    "lane": "tool",
    "col": 5,
    "type": "backend",
-   "label": "route_seconds 1개",
+   "label": "크게 묶은 도구 1개",
    "sublabel": "경로 → 전체 소요 시간 또는 오류",
    "tag": "그대로",
    "sources": [
@@ -324,9 +324,9 @@
    "lane": "answer",
    "col": 1,
    "type": "frontend",
-   "label": "llm-tools-search",
-   "sublabel": "[새로] 경로 탐색 도구",
-   "tag": "새로 생김",
+   "label": "LLM + 경로 탐색 도구",
+   "sublabel": "경로를 도구가 고른다",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/prompts.py",
@@ -344,9 +344,9 @@
    "lane": "tool",
    "col": 1,
    "type": "backend",
-   "label": "find_station + shortest_route",
-   "sublabel": "[새로] 출발·도착·환승 상한 → 가장 빠른 경로",
-   "tag": "새로 생김",
+   "label": "경로 탐색 도구 2개",
+   "sublabel": "출발·도착·환승 상한 → 가장 빠른 경로",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/subway_route_agent/tools.py",
@@ -502,9 +502,9 @@
    "dot": "cyan",
    "title": "읽는 법",
    "items": [
-    "[새로]·[바뀜]은 PR #7(main) 대비 이번 PR #8이 바꾼 단계다",
-    "경로 탐색 도구는 정답을 구하는 메서드(find_shortest_route)를 그대로 부른다. 경로를 고르는 일을 도구가 한다",
-    "시한 비교 문장은 공통 SYSTEM에 들어가 LLM 혼자와 세 도구 구성 모두에 걸린다"
+    "PR #9는 코드 구조와 이름만 바꿨다. 단계와 화살표는 PR #8(main)과 같다",
+    "경로 탐색 도구는 정답을 구하는 메서드를 그대로 부른다. 경로를 고르는 일을 도구가 한다",
+    "시한 비교 문장은 LLM을 쓰는 네 구성의 지시문에 모두 있다"
    ]
   }
  ]
