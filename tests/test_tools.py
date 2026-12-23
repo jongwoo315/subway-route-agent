@@ -5,23 +5,26 @@ from itertools import pairwise
 
 import pytest
 
-from subway_route_agent.data import ROOT, TRANSFER_DATA, load_rows, load_transfers, parse_mmss
-from subway_route_agent.route import shortest
-from subway_route_agent.tools import (
-    COARSE_TOOLS,
-    FINE_TOOLS,
-    SEARCH_TOOLS,
-    _graph,
-    call_tool,
-    find_station,
-    line_stations,
-    route_seconds,
-    shortest_route,
-    transfer_seconds,
-    travel_seconds,
-)
+from subway_route_agent.constants import QUESTIONS, TRANSFER_DATA
+from subway_route_agent.data import load_rows, load_transfers, parse_mmss
+from subway_route_agent.grade import Grader
+from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.models import Question
+from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS, SCHEMA, SEARCH_TOOLS
+from subway_route_agent.tools import SubwayTools
 
-QUESTIONS = json.loads((ROOT / "data" / "questions.json").read_text(encoding="utf-8"))
+QUESTION_RECORDS = json.loads(QUESTIONS.read_text(encoding="utf-8"))
+TOOLS = SubwayTools([*FINE_TOOLS, *COARSE_TOOLS, *SEARCH_TOOLS])
+find_station = TOOLS.find_station
+line_stations = TOOLS.line_stations
+travel_seconds = TOOLS.travel_seconds
+transfer_seconds = TOOLS.transfer_seconds
+route_seconds = TOOLS.route_seconds
+shortest_route = TOOLS.shortest_route
+
+
+def call_tool(name, arguments, definitions):
+    return SubwayTools(definitions).call(name, arguments)
 
 
 def test_find_station_returns_lines_ascending():
@@ -104,8 +107,8 @@ def test_line_stations_rejects_other_lines():
 
 
 def test_travel_seconds_matches_hand_values():
-    q1 = next(q for q in QUESTIONS if q["id"] == "q1")
-    q3 = next(q for q in QUESTIONS if q["id"] == "q3")
+    q1 = next(q for q in QUESTION_RECORDS if q["id"] == "q1")
+    q3 = next(q for q in QUESTION_RECORDS if q["id"] == "q3")
     assert q1["hand_seconds"] == 1740
     assert travel_seconds(2, "강남", "홍대입구") == {"seconds": 1740}
     assert travel_seconds(5, "방화", "마천") == {"seconds": q3["hand_seconds"]}
@@ -139,8 +142,8 @@ def test_travel_seconds_same_station_is_zero_and_unknown_station_is_error():
 def test_only_shortest_route_calls_route_shortest():
     # 잘게 나눈 도구·크게 묶은 도구는 정답 함수를 부르지 않는다. 경로 탐색 도구만 부른다(#223)
     for fn in (find_station, line_stations, travel_seconds, transfer_seconds, route_seconds):
-        assert "shortest(" not in inspect.getsource(fn)
-    assert "shortest(" in inspect.getsource(shortest_route)
+        assert "find_shortest_route(" not in inspect.getsource(fn)
+    assert "find_shortest_route(" in inspect.getsource(shortest_route)
 
 
 def test_tools_definitions_are_strict_function_tools_without_recommendation_words():
@@ -193,12 +196,10 @@ def test_travel_seconds_does_not_use_transfer_edges():
 
 
 def test_line_stations_matches_graph_edges_for_every_line():
-    from subway_route_agent.tools import _graph
-
-    g = _graph()
+    g = TOOLS.graph
     for line in range(1, 9):
-        expected = {(a[0], b[0], w) for a, edges in g.items() if a[1] == line
-                    for b, w in edges if b[1] == line}
+        expected = {(a.station, b.station, w) for a, edges in g.edges.items() if a.line == line
+                    for b, w in edges if b.line == line}
         got = set()
         for s in _all_segments(line_stations(line)):
             got.add((s["from"], s["to"], s["seconds"]))
@@ -239,30 +240,25 @@ def test_transfer_seconds_errors_when_not_a_transfer_or_line_missing():
 
 
 def test_transfer_seconds_equals_graph_edge_for_every_transfer():
-    from subway_route_agent.tools import _graph
-
-    g = _graph()
-    for a, edges in g.items():
+    g = TOOLS.graph
+    for a, edges in g.edges.items():
         for b, w in edges:
-            if a[0] == b[0]:
-                assert transfer_seconds(a[0], a[1], b[1]) == {"seconds": w}
+            if a.station == b.station:
+                assert transfer_seconds(a.station, a.line, b.line) == {"seconds": w}
 
 
 def _q2_path():
     """q2 정답 경로에서 출발·갈아타는 역·도착만 남긴 입력."""
-    from subway_route_agent.cli import QUESTIONS, truth_for
-    from subway_route_agent.graph import build_graph
-
-    q = next(q for q in json.loads(QUESTIONS.read_text(encoding="utf-8")) if q["id"] == "q2")
-    g = build_graph(load_rows(), load_transfers())
-    truth = truth_for(g, q)
+    q = next(q for q in QUESTION_RECORDS if q["id"] == "q2")
+    g = SubwayGraph.from_rows(load_rows(), load_transfers())
+    truth = Grader(g).find_truth(Question.from_dict(q))
     nodes = truth.nodes
     keep = [nodes[0]]
     for a, b in pairwise(nodes):
-        if a[1] != b[1]:
+        if a.line != b.line:
             keep += [a, b]
     keep.append(nodes[-1])
-    return truth, [{"station": s, "line": ln} for s, ln in keep]
+    return truth, [{"station": n.station, "line": n.line} for n in keep]
 
 
 def test_route_seconds_of_q2_truth_path_equals_truth_seconds_and_transfers():
@@ -339,8 +335,6 @@ def test_route_seconds_output_keys_are_fixed_and_never_contain_a_route():
 
 
 def test_route_seconds_tool_schema_path_has_same_shape_as_answer_schema():
-    from subway_route_agent.answerers import SCHEMA
-
     (tool,) = COARSE_TOOLS
     assert tool["parameters"]["properties"]["path"] == SCHEMA["properties"]["path"]
 
@@ -388,10 +382,10 @@ def test_line_stations_tool_description_explains_main_and_branches():
 
 def test_shortest_route_matches_route_shortest_for_q2():
     res = shortest_route("서울역", "잠실", None)
-    truth = shortest(_graph(), "서울역", "잠실", None)
+    truth = TOOLS.graph.find_shortest_route("서울역", "잠실", None)
     assert res["seconds"] == truth.seconds == 1298
     assert res["transfers"] == truth.transfers
-    assert res["path"] == [{"station": n[0], "line": n[1]} for n in truth.nodes]
+    assert res["path"] == [{"station": n.station, "line": n.line} for n in truth.nodes]
     # 갈아타는 역은 두 번(내리는 호선·타는 호선) 나온다
     stations = [s["station"] for s in res["path"]]
     assert any(a == b for a, b in pairwise(stations)) == (truth.transfers > 0)
@@ -455,9 +449,7 @@ def test_call_tool_rejects_shortest_route_in_other_tool_sets():
 
 def test_tools_graph_equals_answer_graph():
     # 도구 그래프(transfers=None)는 cli가 정답을 구하는 그래프와 같다
-    from subway_route_agent.graph import build_graph
-
-    assert _graph() == build_graph(load_rows(), load_transfers())
+    assert TOOLS.graph == SubwayGraph.from_rows(load_rows(), load_transfers())
 
 
 def test_call_tool_shortest_route_rejects_missing_cap_and_applies_alias_to_dest():

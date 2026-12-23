@@ -3,10 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from subway_route_agent import answerers
-from subway_route_agent.answerers import ANSWERERS, Answer, make_llm
+from subway_route_agent.answerers import ANSWERERS, LlmAnswerer
 from subway_route_agent.cli import main
-from subway_route_agent.data import ROOT
+from subway_route_agent.constants import MODEL, ROOT
+from subway_route_agent.models import Answer, Node
+from subway_route_agent.prompts import SCHEMA, SYSTEM
+
+
+def make_llm(client):
+    return LlmAnswerer(client=client).answer
 
 
 def use_recorded_questions(monkeypatch, tmp_path, ids):
@@ -45,7 +50,7 @@ GOOD = json.dumps({
 
 def test_good_json_fills_path_seconds_tokens():
     ans = make_llm(FakeClient(GOOD, tokens=(100, 20)))("질문")
-    assert ans.path == [("강남", 2), ("홍대입구", 2)]
+    assert ans.path == [Node("강남", 2), Node("홍대입구", 2)]
     assert ans.seconds == 1740
     assert ans.tokens == 120
     assert ans.raw == GOOD
@@ -90,7 +95,7 @@ def test_missing_no_route_field_means_false():
 def test_no_route_false_with_path_is_a_normal_answer():
     raw = json.dumps({"path": [{"station": "강남", "line": 2}], "seconds": 0, "no_route": False})
     ans = make_llm(FakeClient(raw))("질문")
-    assert ans.no_route is False and ans.path == [("강남", 2)] and ans.parse_error is None
+    assert ans.no_route is False and ans.path == [Node("강남", 2)] and ans.parse_error is None
 
 
 @pytest.mark.parametrize("bad", [
@@ -103,11 +108,11 @@ def test_no_route_true_with_path_or_non_bool_is_parse_error(bad):
 
 
 def test_schema_requires_no_route_boolean_and_system_explains_it():
-    assert answerers.SCHEMA["properties"]["no_route"] == {"type": "boolean"}
-    assert set(answerers.SCHEMA["required"]) == set(answerers.SCHEMA["properties"])
-    assert "no_route" in answerers.SCHEMA["required"]
+    assert SCHEMA["properties"]["no_route"] == {"type": "boolean"}
+    assert set(SCHEMA["required"]) == set(SCHEMA["properties"])
+    assert "no_route" in SCHEMA["required"]
     assert ("조건을 지키는 길이 없으면 no_route를 true로, path를 빈 목록으로 쓴다. "
-            "길이 있으면 no_route는 false다") in answerers.SYSTEM
+            "길이 있으면 no_route는 false다") in SYSTEM
 
 
 def test_missing_usage_and_unfinished_status_do_not_crash():
@@ -127,12 +132,12 @@ def test_request_uses_instructions_and_json_schema_without_hints():
     make_llm(client)("서울역에서 잠실까지")
     (call,) = client.calls
     assert call["input"] == "서울역에서 잠실까지"
-    assert call["instructions"] == answerers.SYSTEM
+    assert call["instructions"] == SYSTEM
     fmt = call["text"]["format"]
     assert fmt["type"] == "json_schema" and fmt["strict"] is True
     # 시스템 지시에 정답 역 이름(힌트)이 없다
     for hint in ["동대문역사문화공원", "서울역", "잠실", "홍대입구", "강남", "마천", "방화"]:
-        assert hint not in answerers.SYSTEM
+        assert hint not in SYSTEM
 
 
 def test_registry_has_stub_and_llm_without_building_client(monkeypatch):
@@ -192,7 +197,7 @@ def test_replay_recorded_responses_end_to_end(monkeypatch, tmp_path):
         for line in out.read_text(encoding="utf-8").splitlines()
     }
     text = out.read_text(encoding="utf-8")
-    assert "- 파싱 실패 0/3" in text and f"(모델 {answerers.MODEL})" in text
+    assert "- 파싱 실패 0/3" in text and f"(모델 {MODEL})" in text
     for q in questions:
         assert q["id"] in rows
         # 읽지 못한 행은 답 있음 X, 읽은 행은 O

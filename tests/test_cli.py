@@ -1,21 +1,22 @@
 import json
 
-from subway_route_agent.answerers import Answer
-from subway_route_agent.cli import QUESTIONS, main
-from subway_route_agent.data import Row
-from subway_route_agent.grade import Grade
-from subway_route_agent.graph import build_graph
-from subway_route_agent.report import (
-    COMPARE_COLUMNS,
-    Result,
-    format_path,
-    format_seconds,
-    render,
-    render_compare,
-)
-from subway_route_agent.route import Route, shortest
+from subway_route_agent.cli import main
+from subway_route_agent.compare_report import COMPARE_COLUMNS, CompareReport
+from subway_route_agent.constants import QUESTIONS
+from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.models import Answer, Grade, Node, Result, Route, Row
+from subway_route_agent.report import AnswererReport, format_path, format_seconds
 
 NO_TRUTH = {"q6", "q7"}
+
+
+def render(answerer, data_name, results, model=None, counts=None):
+    return AnswererReport(
+        answerer, data_name, results, model=model, transfer_counts=counts).render()
+
+
+def render_compare(data_name, rounds_by_answerer, models, graph, counts=None):
+    return CompareReport(data_name, rounds_by_answerer, models, graph, counts).render()
 
 
 def _cells(text):
@@ -53,7 +54,7 @@ def test_main_runs_end_to_end(tmp_path, capsys, monkeypatch):
 
 def test_render_counts_correct_and_answered_rows():
     # stub만 돌리면 정답률이 늘 0이라 hits 계산이 고장 나도 안 걸린다
-    route = Route([("A", 1), ("C", 1)], 660, 0)
+    route = Route([Node("A", 1), Node("C", 1)], 660, 0)
     hit = Result("q1", route, Answer(path=route.nodes, seconds=660), Grade(True, True), 1.0)
     miss = Result("q2", route, Answer(), Grade(False, False), 1.0)
     text = render("t", "d.csv", [hit, miss])
@@ -80,9 +81,9 @@ def test_format_path_shows_endpoints_and_transfer_stations_only():
         Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600),
         Row(2, "B", 0), Row(2, "C", 60),
     ]
-    g = build_graph(rows)
-    assert format_path(shortest(g, "A", "C", max_transfers=0)) == "A(1) → C(1)"
-    assert format_path(shortest(g, "A", "C")) == "A(1) → B(1→2) → C(2)"
+    g = SubwayGraph.from_rows(rows)
+    assert format_path(g.find_shortest_route("A", "C", max_transfers=0)) == "A(1) → C(1)"
+    assert format_path(g.find_shortest_route("A", "C")) == "A(1) → B(1→2) → C(2)"
     assert format_path(None) == "없음"
 
 
@@ -95,7 +96,7 @@ def test_default_report_path_follows_answerer(tmp_path, monkeypatch):
 
 
 def test_render_counts_parse_failures_and_shows_tokens():
-    route = Route([("A", 1), ("C", 1)], 660, 0)
+    route = Route([Node("A", 1), Node("C", 1)], 660, 0)
     ok = Result("q1", route, Answer(path=route.nodes, tokens=120), Grade(True, True), 1.0)
     bad = Result("q2", route, Answer(parse_error="JSON 아님", tokens=80), Grade(False, False), 1.0)
     text = render("llm", "d.csv", [ok, bad], model="gpt-x")
@@ -174,7 +175,7 @@ def test_arriving_exactly_at_the_deadline_keeps_truth(monkeypatch, tmp_path):
 
 
 def test_render_counts_hand_checked_answers_among_questions_with_truth():
-    route = Route([("A", 1), ("C", 1)], 660, 0)
+    route = Route([Node("A", 1), Node("C", 1)], 660, 0)
     g = Grade(False, False)
     checked = Result("q1", route, Answer(), g, 1.0, hand_checked=True)
     unchecked = Result("q2", route, Answer(), g, 1.0)
@@ -189,7 +190,7 @@ def test_render_counts_hand_checked_answers_among_questions_with_truth():
 
 _Q1 = json.loads(QUESTIONS.read_text(encoding="utf-8"))[0]
 # q1 직접 계산한 경로
-GOOD_PATH = [(st, seg["line"]) for seg in _Q1["hand_path"] for st in seg["stations"]]
+GOOD_PATH = [Node(st, seg["line"]) for seg in _Q1["hand_path"] for st in seg["stations"]]
 
 
 def _fake_answerers(monkeypatch, tmp_path):
@@ -201,7 +202,7 @@ def _fake_answerers(monkeypatch, tmp_path):
     monkeypatch.setitem(ANSWERERS, "good", lambda text: Answer(
         path=GOOD_PATH, seconds=1740, tool_calls=2, tokens=50, raw="g"))
     monkeypatch.setitem(ANSWERERS, "broken", lambda text: Answer(
-        path=[("강남", 2), ("홍대입구", 5)], tool_calls=0, tokens=7, raw="b"))
+        path=[Node("강남", 2), Node("홍대입구", 5)], tool_calls=0, tokens=7, raw="b"))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     return tmp_path / "reports"
 
@@ -257,7 +258,7 @@ def test_compare_shows_filled_path_time_not_broken_for_filled_correct_answer(
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setitem(ANSWERERS, "gap", lambda text: Answer(
-        path=[("강남", 2), ("홍대입구", 2)], seconds=1740, raw="g"))
+        path=[Node("강남", 2), Node("홍대입구", 2)], seconds=1740, raw="g"))
     assert main(["--answerer", "stub", "gap"]) == 0
     q1 = _cells((reports / "compare.md").read_text(encoding="utf-8"))["q1"]
     assert [q1[f"gap {c}"] for c in COMPARE_COLUMNS] == ["O", "16", "29분 0초", "29분 0초"]
@@ -265,7 +266,8 @@ def test_compare_shows_filled_path_time_not_broken_for_filled_correct_answer(
 
 def test_compare_head_counts_calls_tokens_seconds_match_and_limit(monkeypatch, tmp_path):
     from subway_route_agent import cli
-    from subway_route_agent.answerers import ANSWERERS, LIMIT_REACHED
+    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.constants import LIMIT_REACHED
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "QUESTIONS", _write_questions(tmp_path, [
@@ -314,15 +316,15 @@ def test_llm_tools_without_key_exits_2_before_any_report(monkeypatch, tmp_path, 
 
 
 def test_llm_tools_report_names_model_and_tools(monkeypatch, tmp_path):
-    from subway_route_agent import answerers
     from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.constants import MODEL
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setitem(ANSWERERS, "llm-tools", lambda text: Answer(tool_calls=4))
     assert main(["--answerer", "llm-tools"]) == 0
     text = (reports / "llm-tools.md").read_text(encoding="utf-8")
-    assert f"- 답하는 쪽: llm-tools (모델 {answerers.MODEL})" in text
+    assert f"- 답하는 쪽: llm-tools (모델 {MODEL})" in text
     assert ("- 도구: find_station, line_stations, travel_seconds, transfer_seconds "
             "(호출 상한 25)") in text
     assert _cells(text)["q1"]["도구 호출"] == "4"
@@ -349,9 +351,9 @@ def test_api_error_in_second_answerer_keeps_first_raw_and_writes_no_report(
 
 
 def test_render_compare_unit_head_and_rows():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
-    truth = Route([("A", 1), ("C", 1)], 660, 0)
-    path = [("A", 1), ("B", 1), ("C", 1)]
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
+    truth = Route([Node("A", 1), Node("C", 1)], 660, 0)
+    path = [Node("A", 1), Node("B", 1), Node("C", 1)]
     hit = Result("q1", truth, Answer(path=path, seconds=660, tool_calls=1, tokens=5),
                  Grade(True, True), 2000.0)
     miss = Result("q1", truth, Answer(), Grade(False, False), 500.0)
@@ -364,7 +366,7 @@ def test_render_compare_unit_head_and_rows():
 
 
 def test_report_shows_no_route_answer_as_answered_and_compare_cell_says_no_route():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = Result("q6", None, Answer(no_route=True), Grade(True, True), 1.0)
     assert _cells(render("t", "d.csv", [r]))["q6"]["답 있음"] == "O"
     text = render_compare("d.csv", {"x": [[r]]}, {}, g)
@@ -373,13 +375,13 @@ def test_report_shows_no_route_answer_as_answered_and_compare_cell_says_no_route
 
 def _rounds_with_hits(hits, n=10, tool_calls=1, tokens=10, ms=1000.0):
     """회차마다 질문 n개 중 hits[i]개가 맞은 가짜 결과."""
-    truth = Route([("A", 1), ("B", 1)], 60, 0)
+    truth = Route([Node("A", 1), Node("B", 1)], 60, 0)
     return [[Result(f"q{i + 1}", truth, Answer(tool_calls=tool_calls, tokens=tokens),
                     Grade(True, i < k), ms) for i in range(n)] for k in hits]
 
 
 def test_render_compare_mean_difference_and_double_standard_error_from_rejected_values():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     by = {"llm-tools": _rounds_with_hits([2, 3, 3, 2, 2]),
           "llm-tools-coarse": _rounds_with_hits([3, 2, 2, 5, 4])}
     text = render_compare("d.csv", by, {}, g)
@@ -397,7 +399,7 @@ def test_render_compare_mean_difference_and_double_standard_error_from_rejected_
 
 
 def test_render_compare_says_yes_when_difference_exceeds_double_standard_error():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     by = {"x": _rounds_with_hits([2, 2, 3, 2, 2]), "y": _rounds_with_hits([8, 8, 9, 8, 8])}
     text = render_compare("d.csv", by, {}, g)
     line = next(ln for ln in text.splitlines() if ln.startswith("- 정답률(맞은 질문 수):"))
@@ -406,8 +408,8 @@ def test_render_compare_says_yes_when_difference_exceeds_double_standard_error()
 
 def test_render_compare_mean_difference_lines_read_each_metric_from_its_own_column():
     # 정답률 말고 세 줄도 열 위치가 맞는지 보려고 회차마다 값을 다르게 넣는다
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
-    truth = Route([("A", 1), ("B", 1)], 60, 0)
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
+    truth = Route([Node("A", 1), Node("B", 1)], 60, 0)
 
     def rounds(per_round):  # (질문당 도구 호출, 질문당 토큰, 질문당 ms) 회차마다, 질문 2개
         return [[Result(f"q{i}", truth, Answer(tool_calls=c, tokens=t), Grade(True, True), ms)
@@ -427,7 +429,7 @@ def test_render_compare_mean_difference_lines_read_each_metric_from_its_own_colu
 
 def test_render_compare_says_no_when_both_answerers_have_identical_rounds():
     # d = 0, e = 0이면 0 ≥ 0이 참이 되어 차이가 없는데 「예」가 나왔다
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     by = {"x": _rounds_with_hits([3, 3, 3]), "y": _rounds_with_hits([3, 3, 3])}
     text = render_compare("d.csv", by, {}, g)
     line = next(ln for ln in text.splitlines() if ln.startswith("- 정답률(맞은 질문 수):"))
@@ -435,7 +437,7 @@ def test_render_compare_says_no_when_both_answerers_have_identical_rounds():
 
 
 def test_render_compare_has_no_mean_difference_lines_for_one_round():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     one = {"x": _rounds_with_hits([2]), "y": _rounds_with_hits([3])}
     assert "|d| ≥ e" not in render_compare("d.csv", one, {}, g)
     three_one = {k: _rounds_with_hits([2]) for k in "xyz"}
@@ -447,11 +449,9 @@ def test_render_compare_has_no_mean_difference_lines_for_one_round():
 
 
 def test_render_heads_name_stations_that_keep_180_seconds():
-    from subway_route_agent.graph import count_transfers
-
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60), Row(2, "B", 0), Row(2, "C", 60)],
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60), Row(2, "B", 0), Row(2, "C", 60)],
                     transfers={})
-    counts = count_transfers(g, {})
+    counts = g.count_transfers({})
     r = Result("q1", None, Answer(), Grade(False, False), 0.0)
     line = ("- 데이터 환승 시간을 쓴 환승역 0개 · 180초가 남은 환승역 1개(B) "
             "(갈아타는 방향 2개 중 반대 방향 값 0개). 기다리는 시간은 0으로 본다")
@@ -460,7 +460,7 @@ def test_render_heads_name_stations_that_keep_180_seconds():
 
 
 def test_render_compare_shows_instruction_difference_only_with_llm_tools():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = Result("q1", None, Answer(), Grade(False, False), 0.0)
     with_tools = render_compare("d.csv", {"stub": [[r]], "llm-tools": [[r]]}, {}, g)
     assert ("- LLM + 도구 지시문에만 도구 안내 한 문장과 「환승 시간은 역과 호선마다 다르다. "
@@ -471,14 +471,14 @@ def test_render_compare_shows_instruction_difference_only_with_llm_tools():
 
 def test_render_compare_does_not_count_empty_answer_as_matching_no_truth_question():
     # 정답 없음 질문(truth=None)에서 말한 시간도 None이어도 「정답과 같은 질문」으로 세지 않는다
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = Result("q6", None, Answer(), Grade(False, False), 0.0)
     text = render_compare("d.csv", {"stub": [[r]], "llm": [[r]]}, {}, g)
     assert "답이 말한 시간이 정답과 같은 질문 0/1" in text
 
 
 def test_report_has_filled_column_right_after_correct():
-    route = Route([("A", 1), ("C", 1)], 660, 0)
+    route = Route([Node("A", 1), Node("C", 1)], 660, 0)
     r = Result("q1", route, Answer(path=route.nodes), Grade(True, True, filled=3), 1.0)
     text = render("t", "d.csv", [r])
     header = next(ln for ln in text.splitlines() if ln.startswith("| 질문"))
@@ -488,8 +488,8 @@ def test_report_has_filled_column_right_after_correct():
 
 
 def test_compare_head_counts_correct_answers_without_filling():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
-    truth = Route([("A", 1), ("C", 1)], 660, 0)
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
+    truth = Route([Node("A", 1), Node("C", 1)], 660, 0)
     full = Result("q1", truth, Answer(), Grade(True, True, filled=0), 1.0)
     filled = Result("q2", truth, Answer(), Grade(True, True, filled=2), 1.0)
     wrong = Result("q3", truth, Answer(), Grade(True, False, filled=0), 1.0)
@@ -501,7 +501,7 @@ def test_compare_head_counts_correct_answers_without_filling():
 
 def test_compare_head_does_not_count_no_route_answer_as_correct_without_filling():
     # 길 없음으로 맞힌 답은 경로가 없어 채울 것도 없다. 섞이면 이 숫자가 부푼다
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = Result("q6", None, Answer(no_route=True), Grade(True, True, filled=0), 1.0)
     text = render_compare("d.csv", {"x": [[r]]}, {}, g)
     line = next(ln for ln in text.splitlines() if ln.startswith("- x:"))
@@ -548,7 +548,7 @@ METRIC_COLUMNS = [
 
 
 def _result(qid, correct, *, invented=0, invented_time=0, calls=0, ms=0.0, tokens=0, error=None):
-    route = Route([("A", 1), ("C", 1)], 660, 0)
+    route = Route([Node("A", 1), Node("C", 1)], 660, 0)
     return Result(qid, route, Answer(tool_calls=calls, tokens=tokens, parse_error=error),
                   Grade(True, correct, invented_stations=invented, invented_time=invented_time),
                   ms)
@@ -642,7 +642,7 @@ def test_repeat_two_question_table_counts_hits_and_tool_calls_per_round(monkeypa
 
 
 def test_render_compare_ranges_and_per_question_averages():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60), Row(1, "C", 600)])
     r1 = [_result("q1", True, calls=2, ms=1000, tokens=10),
           _result("q2", False, invented=2, invented_time=1, calls=4, ms=3000, tokens=20)]
     r2 = [_result("q1", True, calls=0, ms=500, tokens=5),
@@ -663,9 +663,9 @@ def test_render_compare_ranges_and_per_question_averages():
 
 
 def test_render_compare_counts_questions_that_hit_the_tool_call_limit_per_round():
-    from subway_route_agent.answerers import LIMIT_REACHED
+    from subway_route_agent.constants import LIMIT_REACHED
 
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     capped = _result("q1", False, calls=25, error=LIMIT_REACHED)
     ok = _result("q2", True, calls=1)
     text = render_compare("d.csv", {"x": [[capped, capped], [ok, ok]]}, {}, g)
@@ -676,7 +676,7 @@ def test_render_compare_counts_questions_that_hit_the_tool_call_limit_per_round(
 
 
 def test_render_compare_one_round_keeps_current_question_columns_and_has_no_range_rows():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     text = render_compare("d.csv", {"x": [[_result("q1", True)]]}, {}, g)
     head = next(t for t in _tables(text) if t[0][0] == "질문")[0]
     assert head == ["질문", "정답 시간"] + [f"x {c}" for c in COMPARE_COLUMNS]
@@ -684,9 +684,9 @@ def test_render_compare_one_round_keeps_current_question_columns_and_has_no_rang
 
 
 def test_compare_head_names_both_tool_sets_and_coarse_limit_only_when_present():
-    from subway_route_agent.tools import COARSE_TOOLS, FINE_TOOLS
+    from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS
 
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)]]
     both = render_compare("d.csv", {"llm-tools": r, "llm-tools-coarse": r}, {}, g)
     fine = ", ".join(t["name"] for t in FINE_TOOLS)
@@ -699,7 +699,8 @@ def test_compare_head_names_both_tool_sets_and_coarse_limit_only_when_present():
 
 
 def test_coarse_report_names_its_tools(monkeypatch, tmp_path):
-    from subway_route_agent.answerers import ANSWERERS, MODEL
+    from subway_route_agent.answerers import ANSWERERS
+    from subway_route_agent.constants import MODEL
 
     reports = _fake_answerers(monkeypatch, tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
@@ -740,7 +741,7 @@ def test_api_error_in_round_two_keeps_round_one_raw_and_writes_no_report(monkeyp
 
 
 def test_render_compare_with_repeat_names_each_model_in_the_head():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)], [_result("q1", True)]]
     text = render_compare("d.csv", {"x": r, "stub": r}, {"x": "gpt-test", "stub": None}, g)
     assert "- x (모델 gpt-test)" in text
@@ -748,13 +749,11 @@ def test_render_compare_with_repeat_names_each_model_in_the_head():
 
 
 def _three_answerer_text():
-    from subway_route_agent.report import render_compare as rc
-
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     by = {"llm-tools": _rounds_with_hits([2, 3, 3, 2, 2]),
           "llm-tools-coarse": _rounds_with_hits([3, 2, 2, 5, 4]),
           "llm-tools-search": _rounds_with_hits([8, 9, 8, 9, 8])}
-    return rc("d.csv", by, {}, g)
+    return render_compare("d.csv", by, {}, g)
 
 
 def test_render_compare_three_answerers_write_mean_difference_per_pair():
@@ -773,7 +772,7 @@ def test_render_compare_three_answerers_write_mean_difference_per_pair():
 
 
 def test_render_compare_two_answerers_diff_lines_unchanged():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     by = {"x": _rounds_with_hits([2, 2, 3, 2, 2]), "y": _rounds_with_hits([8, 8, 9, 8, 8])}
     text = render_compare("d.csv", by, {}, g)
     assert text.count("- 평균 차이 d = x 평균 − y 평균") == 1
@@ -782,7 +781,7 @@ def test_render_compare_two_answerers_diff_lines_unchanged():
 
 
 def test_render_compare_three_answerers_head_names_three_tool_sets_and_search_note():
-    from subway_route_agent.tools import COARSE_TOOLS, FINE_TOOLS, SEARCH_TOOLS
+    from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS, SEARCH_TOOLS
 
     text = _three_answerer_text()
     for tools in (FINE_TOOLS, COARSE_TOOLS, SEARCH_TOOLS):
@@ -795,14 +794,14 @@ def test_render_compare_three_answerers_head_names_three_tool_sets_and_search_no
 
 
 def test_render_compare_without_search_has_no_search_note():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)]]
     text = render_compare("d.csv", {"llm-tools": r, "llm-tools-coarse": r}, {}, g)
     assert "다익스트라" not in text
 
 
 def test_render_compare_two_tool_sets_with_search_still_names_both_configs():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)]]
     text = render_compare("d.csv", {"llm-tools": r, "llm-tools-search": r}, {}, g)
     head = next(ln for ln in text.splitlines() if ln.startswith("- 도구 구성:"))
@@ -822,7 +821,7 @@ def test_search_report_names_its_tools(monkeypatch, tmp_path):
 
 
 def test_render_compare_search_lines_appear_only_with_search():
-    g = build_graph([Row(1, "A", 0), Row(1, "B", 60)])
+    g = SubwayGraph.from_rows([Row(1, "A", 0), Row(1, "B", 60)])
     r = [[_result("q1", True)]]
     no_search = render_compare("d.csv", {"llm-tools": r, "llm-tools-coarse": r}, {}, g)
     assert "llm-tools-search 지시문" not in no_search
