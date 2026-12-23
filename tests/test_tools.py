@@ -5,13 +5,13 @@ from itertools import pairwise
 
 import pytest
 
+from subway_route_agent.answering.prompts import COARSE_TOOLS, FINE_TOOLS, SCHEMA, SEARCH_TOOLS
+from subway_route_agent.answering.tools import SubwayTools
 from subway_route_agent.constants import QUESTIONS, TRANSFER_DATA
-from subway_route_agent.data import load_rows, load_transfers, parse_mmss
-from subway_route_agent.grade import Grader
-from subway_route_agent.graph import SubwayGraph
+from subway_route_agent.evaluation.grade import Grader
 from subway_route_agent.models import Question
-from subway_route_agent.prompts import COARSE_TOOLS, FINE_TOOLS, SCHEMA, SEARCH_TOOLS
-from subway_route_agent.tools import SubwayTools
+from subway_route_agent.network.data import load_rows, load_transfers, parse_mmss
+from subway_route_agent.network.graph import SubwayGraph
 
 QUESTION_RECORDS = json.loads(QUESTIONS.read_text(encoding="utf-8"))
 TOOLS = SubwayTools([*FINE_TOOLS, *COARSE_TOOLS, *SEARCH_TOOLS])

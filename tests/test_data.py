@@ -1,5 +1,5 @@
-from subway_route_agent.data import load_rows, parse_mmss
 from subway_route_agent.models import TransferDirection
+from subway_route_agent.network.data import load_rows, parse_mmss
 
 
 def test_parse_mmss():
@@ -18,7 +18,7 @@ def test_load_transfers_keeps_only_lines_1_to_8():
     import csv
 
     from subway_route_agent.constants import TRANSFER_DATA
-    from subway_route_agent.data import load_transfers
+    from subway_route_agent.network.data import load_transfers
 
     t = load_transfers()
     with open(TRANSFER_DATA, encoding="utf-8", newline="") as f:
@@ -38,7 +38,7 @@ def test_load_transfers_keeps_only_lines_1_to_8():
 def test_load_transfers_raises_when_no_line_1_to_8_rows(tmp_path):
     import pytest
 
-    from subway_route_agent.data import load_transfers
+    from subway_route_agent.network.data import load_transfers
 
     f = tmp_path / "t.csv"
     f.write_text("호선,환승역명,환승노선,환승소요시간\n9,A,공항철도,01:00\n", encoding="utf-8")

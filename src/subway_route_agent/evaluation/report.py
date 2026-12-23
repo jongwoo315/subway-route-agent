@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from subway_route_agent.constants import LIMIT_REACHED
-from subway_route_agent.graph import TRANSFER_SECONDS
 from subway_route_agent.models import Result, Route, TransferCounts
+from subway_route_agent.network.graph import TRANSFER_SECONDS
 
 COLUMNS = [
     "질문", "정답 경로", "정답 시간", "답 있음", "맞음", "채운 역", "지어낸 역",

@@ -1,7 +1,7 @@
 """정답을 구하고 답을 채점한다."""
 
-from subway_route_agent.graph import SubwayGraph, count_line_changes, resolve_alias
 from subway_route_agent.models import Answer, FilledPath, Grade, Question, Route
+from subway_route_agent.network.graph import SubwayGraph, count_line_changes, resolve_alias
 
 TIME_TOLERANCE_SECONDS = 60  # 답이 말한 시간이 실제와 이보다 더 다르면 지어낸 것이다
 

@@ -3,10 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from subway_route_agent.answerers import ANSWERERS, LlmToolsAnswerer
-from subway_route_agent.constants import MODEL, ROOT, TOOL_CALL_LIMIT
-from subway_route_agent.models import Node
-from subway_route_agent.prompts import (
+from subway_route_agent.answering.answerers import ANSWERERS, LlmToolsAnswerer
+from subway_route_agent.answering.prompts import (
     COARSE_SYSTEM,
     COARSE_TOOLS,
     FINE_TOOLS,
@@ -17,7 +15,9 @@ from subway_route_agent.prompts import (
     TOOL_SETS,
     TOOLS_SYSTEM,
 )
-from subway_route_agent.tools import SubwayTools
+from subway_route_agent.answering.tools import SubwayTools
+from subway_route_agent.constants import MODEL, ROOT, TOOL_CALL_LIMIT
+from subway_route_agent.models import Node
 
 GOOD = json.dumps({
     "path": [{"station": "강남", "line": 2}, {"station": "홍대입구", "line": 2}],

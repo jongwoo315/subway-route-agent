@@ -9,15 +9,15 @@ from pathlib import Path
 
 import openai
 
-from subway_route_agent.answerers import ANSWERERS
-from subway_route_agent.compare_report import CompareReport
+from subway_route_agent.answering.answerers import ANSWERERS
+from subway_route_agent.answering.prompts import TOOL_SETS
 from subway_route_agent.constants import DATA, MODEL, QUESTIONS, REPORT_DIR, TOOL_CALL_LIMIT
-from subway_route_agent.data import load_rows, load_transfers
-from subway_route_agent.grade import Grader
-from subway_route_agent.graph import SubwayGraph, resolve_alias
+from subway_route_agent.evaluation.compare_report import CompareReport
+from subway_route_agent.evaluation.grade import Grader
+from subway_route_agent.evaluation.report import AnswererReport
 from subway_route_agent.models import Question, Result
-from subway_route_agent.prompts import TOOL_SETS
-from subway_route_agent.report import AnswererReport
+from subway_route_agent.network.data import load_rows, load_transfers
+from subway_route_agent.network.graph import SubwayGraph, resolve_alias
 
 LLM_ANSWERERS = ("llm", *TOOL_SETS)
 

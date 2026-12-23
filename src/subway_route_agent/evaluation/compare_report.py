@@ -4,10 +4,8 @@ import statistics
 from dataclasses import dataclass
 from itertools import combinations
 
-from subway_route_agent.graph import SubwayGraph
-from subway_route_agent.models import Result, TransferCounts
-from subway_route_agent.prompts import TOOL_SETS
-from subway_route_agent.report import (
+from subway_route_agent.answering.prompts import TOOL_SETS
+from subway_route_agent.evaluation.report import (
     RoundStats,
     format_answerer,
     format_data_sources,
@@ -15,6 +13,8 @@ from subway_route_agent.report import (
     format_seconds,
     format_table,
 )
+from subway_route_agent.models import Result, TransferCounts
+from subway_route_agent.network.graph import SubwayGraph
 
 COMPARE_DIFF = (
     "LLM + 도구 지시문에만 도구 안내 한 문장과 「환승 시간은 역과 호선마다 다르다. "

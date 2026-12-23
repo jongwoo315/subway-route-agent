@@ -5,7 +5,6 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import pairwise, permutations
 
-from subway_route_agent.data import load_transfers
 from subway_route_agent.models import (
     FilledPath,
     Node,
@@ -14,6 +13,7 @@ from subway_route_agent.models import (
     TransferCounts,
     TransferDirection,
 )
+from subway_route_agent.network.data import load_transfers
 
 # CSV는 지선을 표시 없이 이어 붙였다. 이 행은 바로 위 행이 아니라 값의 역에 붙는다
 BRANCH_HEADS = {(2, "용답"): "성수", (2, "도림천"): "신도림", (5, "둔촌동"): "강동"}
