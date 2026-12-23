@@ -124,6 +124,16 @@ class RoundStats:
         return sum(bool(result.grade.invented_time) for result in self.results)
 
     @property
+    def tool_calls_per_question(self) -> float:
+        """질문당 도구 호출 수."""
+        return self.tool_call_count / max(len(self.results), 1)
+
+    @property
+    def elapsed_seconds_per_question(self) -> float:
+        """질문당 응답 시간(초)."""
+        return self.elapsed_seconds / max(len(self.results), 1)
+
+    @property
     def tool_call_count(self) -> int:
         """도구 호출 수."""
         return sum(result.answer.tool_calls for result in self.results)
@@ -137,16 +147,6 @@ class RoundStats:
     def elapsed_seconds(self) -> float:
         """응답 시간 합(초)."""
         return sum(result.elapsed_ms for result in self.results) / 1000
-
-    @property
-    def tool_calls_per_question(self) -> float:
-        """질문당 도구 호출 수."""
-        return self.tool_call_count / max(len(self.results), 1)
-
-    @property
-    def elapsed_seconds_per_question(self) -> float:
-        """질문당 응답 시간(초)."""
-        return self.elapsed_seconds / max(len(self.results), 1)
 
 
 def format_answerer(name: str, model: str | None) -> str:

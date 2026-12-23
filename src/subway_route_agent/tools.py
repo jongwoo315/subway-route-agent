@@ -49,7 +49,7 @@ class SubwayTools:
         """지하철 그래프. 처음 쓸 때 한 번 만든다."""
         return SubwayGraph.from_rows(self.rows)
 
-    def call(self, name: str, arguments: str) -> str:
+    def call_tool(self, name: str, arguments: str) -> str:
         """LLM이 부른 도구를 실행한다.
 
         Args:
@@ -61,22 +61,6 @@ class SubwayTools:
         """
         return json.dumps(self._execute(name, arguments), ensure_ascii=False)
 
-    def find_station(self, name: str) -> dict:
-        """역 이름으로 그 역을 지나는 호선을 찾는다.
-
-        Args:
-            name: 역 이름.
-
-        Returns:
-            그래프에서 쓰는 역 이름과 호선 목록. 없는 이름이면 그 글자가 든 역 후보.
-        """
-        station = resolve_alias(name)
-        lines = sorted(node.line for node in self.graph.edges if node.station == station)
-        if lines:
-            return {"found": True, "station": station, "lines": lines}
-        candidates = sorted(known for known in self.graph.stations if name in known)
-        return {"found": False, "candidates": candidates[:CANDIDATE_LIMIT]}
-
     def line_stations(self, line: int) -> dict:
         """호선 하나의 구간을 본선과 지선으로 나눠 돌려준다.
 
@@ -84,7 +68,8 @@ class SubwayTools:
             line: 호선 번호.
 
         Returns:
-            CSV 순서대로 놓은 본선 구간과, 갈라지는 역마다 묶은 지선 구간.
+            `{"line": 호선, "main": [본선 구간], "branches": [지선]}`. 구간은 CSV 순서다.
+            없는 호선이면 `{"error": 이유}`.
         """
         if line not in LINES:
             return {"error": LINE_ERROR}
@@ -118,7 +103,7 @@ class SubwayTools:
             to_station: 도착역.
 
         Returns:
-            소요 시간(초).
+            `{"seconds": 초}`. 그 호선에 없는 역이면 `{"error": 이유}`.
         """
         if line not in LINES:
             return {"error": LINE_ERROR}
@@ -141,7 +126,7 @@ class SubwayTools:
             to_line: 타는 호선.
 
         Returns:
-            환승 시간(초). 그래프의 갈아타는 간선 값 그대로다.
+            `{"seconds": 초}`. 갈아탈 수 없으면 `{"error": 이유}`.
         """
         start = Node(resolve_alias(station), from_line)
         goal = Node(resolve_alias(station), to_line)
@@ -160,7 +145,8 @@ class SubwayTools:
             path: `{"station": 역, "line": 호선}` 목록. 같은 호선 안의 중간 역은 빠져도 된다.
 
         Returns:
-            환승을 포함한 소요 시간(초)과 환승 횟수. 채운 경로는 돌려주지 않는다.
+            `{"seconds": 환승을 포함한 초, "transfers": 환승 횟수}`. 채운 경로는 돌려주지 않는다.
+            이을 수 없으면 `{"error": 이유}`.
         """
         if not path:
             return {"error": "경로가 비어 있다"}
@@ -191,7 +177,8 @@ class SubwayTools:
             max_transfers: 환승 횟수 상한. None이면 제한이 없다.
 
         Returns:
-            경로, 소요 시간(초), 환승 횟수. 상한을 지키는 길이 없으면 `{"no_route": True}`.
+            `{"path": [{"station", "line"}], "seconds": 초, "transfers": 환승 횟수}`.
+            상한을 지키는 길이 없으면 `{"no_route": True}`, 없는 역이면 `{"error": 이유}`.
         """
         for station in (origin, dest):
             found = self.find_station(station)
@@ -207,6 +194,23 @@ class SubwayTools:
             "seconds": route.seconds,
             "transfers": route.transfers,
         }
+
+    def find_station(self, name: str) -> dict:
+        """역 이름으로 그 역을 지나는 호선을 찾는다.
+
+        Args:
+            name: 역 이름.
+
+        Returns:
+            `{"found": True, "station": 그래프에서 쓰는 이름, "lines": [호선]}`. 없는 이름이면
+            `{"found": False, "candidates": [그 글자가 든 역]}`.
+        """
+        station = resolve_alias(name)
+        lines = sorted(node.line for node in self.graph.edges if node.station == station)
+        if lines:
+            return {"found": True, "station": station, "lines": lines}
+        candidates = sorted(known for known in self.graph.stations if name in known)
+        return {"found": False, "candidates": candidates[:CANDIDATE_LIMIT]}
 
     def _execute(self, name: str, arguments: str) -> dict:
         """이름과 인자를 검사한 뒤 이름이 같은 메서드를 부른다."""

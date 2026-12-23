@@ -70,10 +70,12 @@ class Evaluation:
         Raises:
             openai.APIError: LLM 호출이 실패했을 때. 이미 받은 답의 원문은 파일에 남긴다.
         """
-        return {
-            name: [self._ask_round(name, number) for number in range(1, self.repeat + 1)]
-            for name in self.answerer_names
-        }
+        rounds_by_answerer: dict[str, list[list[Result]]] = {}
+        for name in self.answerer_names:
+            rounds_by_answerer[name] = []
+            for round_number in range(1, self.repeat + 1):
+                rounds_by_answerer[name].append(self._ask_round(name, round_number))
+        return rounds_by_answerer
 
     def write_reports(self, rounds_by_answerer: dict[str, list[list[Result]]]) -> None:
         """답하는 쪽마다 리포트를 쓰고, 둘 이상이면 비교 리포트도 쓴다. 화면에도 찍는다.

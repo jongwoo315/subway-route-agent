@@ -25,6 +25,7 @@ SEARCH_DIFF = (
     "도구가 가장 빠른 경로를 고르기 때문이다"
 )
 COARSE_NOTE = "크게 묶은 도구는 한 호선의 역 목록을 볼 수 없다"
+# 옛 함수 이름이 남아 있다. 지금은 SubwayGraph.find_shortest_route다. 지난 리포트와 글자를 맞춘다
 SEARCH_NOTE = "경로 탐색 도구는 정답과 같은 다익스트라(`route.shortest`)를 부른다"
 # 경로를 LLM이 고르는 두 도구 구성. 지시문이 도구 안내 한 문장만 다르다
 ROUTE_CHOOSING_ANSWERERS = ["llm-tools", "llm-tools-coarse"]
@@ -41,8 +42,8 @@ class Metric:
     cell_format: str = "{value}"  # total은 질문 수다
     difference_label: str | None = None  # 평균 차이 줄의 이름. None이면 그 줄을 쓰지 않는다
 
-    def measure(self, results: list[Result]) -> float:
-        """한 회차의 값을 잰다.
+    def calculate_value(self, results: list[Result]) -> float:
+        """한 회차의 값을 계산한다.
 
         Args:
             results: 한 회차의 결과.
@@ -109,11 +110,6 @@ class CompareReport:
         return "\n".join([*lines, "", *question_table]) + "\n"
 
     @property
-    def names(self) -> list[str]:
-        """답하는 쪽 이름. 명령에 쓴 순서다."""
-        return list(self.rounds_by_answerer)
-
-    @property
     def round_count(self) -> int:
         """회차 수."""
         return len(self.rounds_by_answerer[self.names[0]])
@@ -122,6 +118,11 @@ class CompareReport:
     def first_round(self) -> list[Result]:
         """첫 답하는 쪽의 첫 회차. 질문과 정답은 모든 회차가 같아서 여기서 읽는다."""
         return self.rounds_by_answerer[self.names[0]][0]
+
+    @property
+    def names(self) -> list[str]:
+        """답하는 쪽 이름. 명령에 쓴 순서다."""
+        return list(self.rounds_by_answerer)
 
     def _build_head(self) -> list[str]:
         """데이터 출처와, 돌린 도구 구성에 맞는 설명 줄."""
@@ -242,7 +243,7 @@ class CompareReport:
         for name in self.names:
             rounds = self.rounds_by_answerer[name]
             for round_number, results in enumerate(rounds, start=1):
-                cells = [metric.format_cell(metric.measure(results), total)
+                cells = [metric.format_cell(metric.calculate_value(results), total)
                          for metric in METRICS]
                 rows.append([name, str(round_number), *cells])
             ranges = [_format_range(metric, rounds, total) for metric in METRICS]
@@ -272,8 +273,10 @@ class CompareReport:
 
     def _describe_difference(self, metric: Metric, first: str, second: str) -> str:
         """지표 하나의 평균 차이 d와, 그 표준오차의 2배 e를 쓴다."""
-        first_values = [metric.measure(results) for results in self.rounds_by_answerer[first]]
-        second_values = [metric.measure(results) for results in self.rounds_by_answerer[second]]
+        first_rounds = self.rounds_by_answerer[first]
+        second_rounds = self.rounds_by_answerer[second]
+        first_values = [metric.calculate_value(results) for results in first_rounds]
+        second_values = [metric.calculate_value(results) for results in second_rounds]
         difference = statistics.mean(first_values) - statistics.mean(second_values)
         double_error = 2 * (
             statistics.variance(first_values) / len(first_values)
@@ -289,7 +292,7 @@ class CompareReport:
 
 def _format_range(metric: Metric, rounds: list[list[Result]], total: int) -> str:
     """지표 하나의 회차 중 최저~최고."""
-    values = [metric.measure(results) for results in rounds]
+    values = [metric.calculate_value(results) for results in rounds]
     return f"{metric.format_cell(min(values), total)}~{metric.format_cell(max(values), total)}"
 
 

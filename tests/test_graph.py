@@ -94,8 +94,8 @@ def test_count_transfers_on_real_graph():
     assert c.directions == 78
     assert (c.direct, c.reverse, len(c.default), len(c.mismatch)) == (77, 1, 0, 0)
     assert (c.data_stations, len(c.default_stations)) == (35, 0)
-    assert len(c.unused_rows) == 9
-    unused = set(c.unused_rows)
+    assert len(c.unused_directions) == 9
+    unused = set(c.unused_directions)
     assert TransferDirection("성수", 2, 2) in unused and TransferDirection("창동", 4, 1) in unused
 
 

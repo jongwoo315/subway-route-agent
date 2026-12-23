@@ -33,6 +33,12 @@ def _answers(name: str) -> dict[str, Answer]:
     return out
 
 
+def _minutes(hhmm: str) -> int:
+    """제품 코드의 시한 비교와 따로 계산한다."""
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
 def _old_correct(q: Question, ans: Answer, truth) -> bool:
     """#188까지의 맞음 판정. 빠진 역을 채우지 않고 답 경로를 그대로 쓴다."""
     if not ans.path or truth is None:
@@ -44,8 +50,9 @@ def _old_correct(q: Question, ans: Answer, truth) -> bool:
     if q.max_transfers is not None:
         if sum(a.line != b.line for a, b in pairwise(path)) > q.max_transfers:
             return False
-    if q.misses_deadline(actual):
-        return False
+    if q.arrive_by and q.depart:
+        if _minutes(q.depart) * 60 + actual > _minutes(q.arrive_by) * 60:
+            return False
     return actual == truth.seconds
 
 

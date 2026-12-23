@@ -164,20 +164,20 @@ def test_hand_case_E_full_path_is_unchanged():
         assert g.correct and g.filled == 0, qid
 
 
-def test_fill_path_rule2_counts_transfer_node():
+def test_fill_skipped_stations_rule2_counts_transfer_node():
     filled = REAL.fill_skipped_stations([Node("서울역", 4), Node("동대문역사문화공원", 2)])
     assert filled.filled_count == 4  # 회현 명동 충무로 + (동대문역사문화공원, 4)
     assert filled.nodes[-2:] == [Node("동대문역사문화공원", 4), Node("동대문역사문화공원", 2)]
 
 
-def test_fill_path_unfillable_returns_none():
+def test_fill_skipped_stations_unfillable_returns_none():
     assert REAL.fill_skipped_stations([Node("서울역", 1), Node("잠실", 2)]) is None
     assert REAL.fill_skipped_stations([Node("서울역", 4), Node("없는역", 4)]) is None
     # 같은 노드 반복
     assert REAL.fill_skipped_stations([Node("서울역", 4), Node("서울역", 4)]) is None
 
 
-def test_fill_path_small_graph_fills_same_line_stop():
+def test_fill_skipped_stations_small_graph_fills_same_line_stop():
     # 작은 그래프: 1호선 A-B-C에서 A→C는 B를 채운다. 이전에는 경로 끊김이었다
     q = _q(max_transfers=0)
     truth = G.find_shortest_route("A", "C", max_transfers=0)

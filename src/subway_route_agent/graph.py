@@ -2,7 +2,7 @@
 
 import heapq
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise, permutations
 
 from subway_route_agent.data import load_transfers
@@ -109,7 +109,7 @@ class SubwayGraph:
         filled_nodes = [path[0]]
         filled_count = 0
         for current, following in pairwise(path):
-            segment = self._connect(current, following)
+            segment = self._find_segment(current, following)
             if segment is None:
                 return None
             filled_nodes.extend(segment[1:])
@@ -186,7 +186,7 @@ class SubwayGraph:
             transfers: 갈아타는 방향 → 초. 역 이름은 CSV에 적힌 그대로다.
 
         Returns:
-            방향 수, 환승역 수, 그래프에 안 쓰인 데이터 행.
+            방향 수, 환승역 수, 그래프에 안 쓰인 데이터 방향.
         """
         data_seconds = _rename_to_graph_stations(transfers)
         counts = TransferCounts()
@@ -214,7 +214,9 @@ class SubwayGraph:
                     counts.reverse += 1
         counts.default_stations = sorted(default_stations)
         counts.data_stations = len(transfer_stations - default_stations - mismatch_stations)
-        counts.unused_rows = [row for row in transfers if not self._uses_transfer_row(row)]
+        counts.unused_directions = [
+            direction for direction in transfers if not self._has_transfer_edge(direction)
+        ]
         return counts
 
     def _add_ride_edges(self, rows: list[Row]) -> None:
@@ -248,8 +250,8 @@ class SubwayGraph:
         """start에서 goal로 가는 간선 하나를 넣는다."""
         self.edges.setdefault(start, []).append((goal, seconds))
 
-    def _connect(self, start: Node, goal: Node) -> list[Node] | None:
-        """답 경로에 붙어 있는 두 노드를 잇는다. 이을 수 없으면 None이다.
+    def _find_segment(self, start: Node, goal: Node) -> list[Node] | None:
+        """답 경로에 붙어 있는 두 노드 사이의 길을 찾는다. 이을 수 없으면 None이다.
 
         이웃하면 그대로 둔다. 같은 호선이면 그 호선만 타고 잇는다. 호선이 다르면 갈아타는 역을
         한 번만 쓴 것으로 보고, 도착역까지 앞 호선으로 간 다음 갈아탄다.
@@ -266,13 +268,13 @@ class SubwayGraph:
         path_to_transfer = self.find_path_on_line(start, transfer_node)
         return None if path_to_transfer is None else [*path_to_transfer, goal]
 
-    def _uses_transfer_row(self, row: TransferDirection) -> bool:
-        """환승 데이터의 행이 그래프의 갈아타는 간선에 해당하는지 본다."""
-        station = resolve_alias(row.station)
+    def _has_transfer_edge(self, direction: TransferDirection) -> bool:
+        """환승 데이터의 방향에 맞는 갈아타는 간선이 그래프에 있는지 본다."""
+        station = resolve_alias(direction.station)
         return (
-            row.from_line != row.to_line
-            and Node(station, row.from_line) in self.edges
-            and Node(station, row.to_line) in self.edges
+            direction.from_line != direction.to_line
+            and Node(station, direction.from_line) in self.edges
+            and Node(station, direction.to_line) in self.edges
         )
 
 
@@ -281,8 +283,8 @@ def _rename_to_graph_stations(
 ) -> dict[TransferDirection, int]:
     """환승 데이터의 역 이름을 그래프에서 쓰는 이름으로 바꾼다."""
     return {
-        TransferDirection(resolve_alias(row.station), row.from_line, row.to_line): seconds
-        for row, seconds in transfers.items()
+        replace(direction, station=resolve_alias(direction.station)): seconds
+        for direction, seconds in transfers.items()
     }
 
 
@@ -290,7 +292,7 @@ def _find_transfer_seconds(
     data_seconds: dict[TransferDirection, int], direction: TransferDirection
 ) -> int | None:
     """그 방향의 데이터 값을 찾고, 없으면 반대 방향 값을 쓴다. 둘 다 없으면 None이다."""
-    return data_seconds.get(direction, data_seconds.get(direction.reversed()))
+    return data_seconds.get(direction, data_seconds.get(direction.to_opposite()))
 
 
 def resolve_alias(station: str) -> str:

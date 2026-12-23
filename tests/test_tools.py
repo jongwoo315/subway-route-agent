@@ -24,7 +24,7 @@ shortest_route = TOOLS.shortest_route
 
 
 def call_tool(name, arguments, definitions):
-    return SubwayTools(definitions).call(name, arguments)
+    return SubwayTools(definitions).call_tool(name, arguments)
 
 
 def test_find_station_returns_lines_ascending():
@@ -139,7 +139,7 @@ def test_travel_seconds_same_station_is_zero_and_unknown_station_is_error():
     assert "error" in travel_seconds(9, "강남", "홍대입구")
 
 
-def test_only_shortest_route_calls_route_shortest():
+def test_only_shortest_route_calls_find_shortest_route():
     # 잘게 나눈 도구·크게 묶은 도구는 정답 함수를 부르지 않는다. 경로 탐색 도구만 부른다(#223)
     for fn in (find_station, line_stations, travel_seconds, transfer_seconds, route_seconds):
         assert "find_shortest_route(" not in inspect.getsource(fn)
@@ -380,7 +380,7 @@ def test_line_stations_tool_description_explains_main_and_branches():
 
 # --- 경로 탐색 도구 shortest_route (#223) ---
 
-def test_shortest_route_matches_route_shortest_for_q2():
+def test_shortest_route_matches_find_shortest_route_for_q2():
     res = shortest_route("서울역", "잠실", None)
     truth = TOOLS.graph.find_shortest_route("서울역", "잠실", None)
     assert res["seconds"] == truth.seconds == 1298

@@ -132,7 +132,7 @@ class LlmToolsAnswerer(LlmAnswerer):
         for tool_call in tool_calls:
             if len(tool_log) >= TOOL_CALL_LIMIT:
                 return False
-            output = self.tools.call(tool_call.name, tool_call.arguments)
+            output = self.tools.call_tool(tool_call.name, tool_call.arguments)
             tool_log.append({
                 "name": tool_call.name,
                 "arguments": tool_call.arguments,

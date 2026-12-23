@@ -25,7 +25,7 @@ GOOD = json.dumps({
 })
 
 
-def make_llm_tools(client, tools=FINE_TOOLS, system=TOOLS_SYSTEM):
+def build_llm_tools_answer(client, tools=FINE_TOOLS, system=TOOLS_SYSTEM):
     return LlmToolsAnswerer(SubwayTools(tools), system, client).answer
 
 
@@ -66,7 +66,7 @@ def test_two_tool_calls_then_final_answer_sums_tokens_and_returns_outputs():
                       tokens=(200, 20))
     final = response([SimpleNamespace(type="message")], text=GOOD, tokens=(300, 30))
     client = FakeClient([first, second, final])
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     assert ans.tool_calls == 2
     assert ans.tokens == 110 + 220 + 330
     assert ans.path == [Node("강남", 2), Node("홍대입구", 2)] and ans.seconds == 1740
@@ -89,7 +89,7 @@ def test_tool_log_records_name_arguments_and_output_cut_to_200_chars():
         response([long_call]),
         response(text=GOOD),
     ])
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     assert [e["name"] for e in ans.tool_log] == ["find_station", "line_stations"]
     assert json.loads(ans.tool_log[0]["arguments"]) == {"name": "강남"}
     assert json.loads(ans.tool_log[0]["output"]) == {"found": True, "station": "강남", "lines": [2]}
@@ -101,20 +101,20 @@ def test_tool_log_records_name_arguments_and_output_cut_to_200_chars():
                                    response(text="", status="incomplete")])
 def test_tool_log_is_kept_when_final_answer_fails(final):
     client = FakeClient([response([call_item("c1", "find_station", {"name": "강남"})]), final])
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     assert ans.parse_error and [e["name"] for e in ans.tool_log] == ["find_station"]
 
 
 def test_tool_log_is_kept_when_limit_is_reached():
     looping = [response([call_item(f"c{i}", "find_station", {"name": "강남"})])
                for i in range(TOOL_CALL_LIMIT + 2)]
-    ans = make_llm_tools(FakeClient(looping))("질문")
+    ans = build_llm_tools_answer(FakeClient(looping))("질문")
     assert len(ans.tool_log) == TOOL_CALL_LIMIT
 
 
 def test_request_has_tools_instructions_and_same_schema_as_llm_alone():
     client = FakeClient([response(text=GOOD)])
-    make_llm_tools(client)("서울역에서 잠실까지")
+    build_llm_tools_answer(client)("서울역에서 잠실까지")
     (call,) = client.calls
     assert call["model"] == MODEL
     assert call["instructions"] == TOOLS_SYSTEM
@@ -130,7 +130,7 @@ def test_tool_call_limit_stops_with_fixed_parse_error():
     looping = [response([call_item(f"c{i}", "find_station", {"name": "강남"})], text=f"t{i}",
                         tokens=(1, 1)) for i in range(n + 5)]
     client = FakeClient(looping)
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     assert ans.parse_error == "도구 호출 상한(25)에 닿았다"
     assert ans.tool_calls == n and ans.path == [] and ans.seconds is None
     assert len(client.calls) == n + 1  # 26번째 호출은 실행하지 않고 멈춘다
@@ -142,7 +142,7 @@ def test_parallel_calls_in_one_response_are_all_executed_and_counted():
     both = response([call_item("a", "find_station", {"name": "강남"}),
                      call_item("b", "line_stations", {"line": 7})])
     client = FakeClient([both, response(text=GOOD)])
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     assert ans.tool_calls == 2
     ids = [i["call_id"] for i in tool_outputs(client.calls[1]["input"])]
     assert ids == ["a", "b"]
@@ -152,7 +152,7 @@ def test_bad_tool_arguments_go_back_to_model_as_error_json():
     bad = response([SimpleNamespace(type="function_call", call_id="x", name="travel_seconds",
                                     arguments="not json")])
     client = FakeClient([bad, response(text=GOOD)])
-    ans = make_llm_tools(client)("질문")
+    ans = build_llm_tools_answer(client)("질문")
     (out,) = tool_outputs(client.calls[1]["input"])
     assert "error" in json.loads(out["output"])
     assert ans.tool_calls == 1 and ans.parse_error is None
@@ -161,19 +161,19 @@ def test_bad_tool_arguments_go_back_to_model_as_error_json():
 @pytest.mark.parametrize("bad", ["JSON 아님", json.dumps({"seconds": 10}),
                                  json.dumps({"path": [], "seconds": 1})])
 def test_unreadable_final_answer_sets_parse_error(bad):
-    ans = make_llm_tools(FakeClient([response(text=bad, tokens=(4, 1))]))("질문")
+    ans = build_llm_tools_answer(FakeClient([response(text=bad, tokens=(4, 1))]))("질문")
     assert ans.parse_error and ans.path == [] and ans.raw == bad and ans.tokens == 5
 
 
 def test_unfinished_final_response_is_not_a_json_error():
-    ans = make_llm_tools(FakeClient([response(text="", status="incomplete")]))("질문")
+    ans = build_llm_tools_answer(FakeClient([response(text="", status="incomplete")]))("질문")
     assert "incomplete" in ans.parse_error and ans.path == []
 
 
 def test_missing_usage_counts_zero_tokens():
     resp = response(text=GOOD)
     resp.usage = None
-    assert make_llm_tools(FakeClient([resp]))("질문").tokens == 0
+    assert build_llm_tools_answer(FakeClient([resp]))("질문").tokens == 0
 
 
 FINE_GUIDE = " 도구로 역·노선·한 호선 안 소요 시간·환승 시간을 확인할 수 있다."
@@ -217,7 +217,7 @@ def test_coarse_answerer_requests_coarse_tools_and_instructions_and_feeds_result
 def test_coarse_answerer_does_not_run_fine_tools():
     bad = response([call_item("c1", "find_station", {"name": "강남"})])
     client = FakeClient([bad, response(text=GOOD)])
-    make_llm_tools(client, COARSE_TOOLS, COARSE_SYSTEM)("질문")
+    build_llm_tools_answer(client, COARSE_TOOLS, COARSE_SYSTEM)("질문")
     (out,) = tool_outputs(client.calls[1]["input"])
     assert json.loads(out["output"]) == {"error": "모르는 도구: find_station"}
 
@@ -225,7 +225,7 @@ def test_coarse_answerer_does_not_run_fine_tools():
 def test_fine_answerer_does_not_run_route_seconds():
     bad = response([call_item("c1", "route_seconds", {"path": []})])
     client = FakeClient([bad, response(text=GOOD)])
-    make_llm_tools(client)("질문")
+    build_llm_tools_answer(client)("질문")
     (out,) = tool_outputs(client.calls[1]["input"])
     assert json.loads(out["output"]) == {"error": "모르는 도구: route_seconds"}
 
@@ -274,7 +274,7 @@ def test_replay_recorded_tool_calls_end_to_end(monkeypatch, tmp_path):
             return queue.pop(0)
 
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
-    monkeypatch.setitem(ANSWERERS, "llm-tools", make_llm_tools(Replay()))
+    monkeypatch.setitem(ANSWERERS, "llm-tools", build_llm_tools_answer(Replay()))
     out, raw = tmp_path / "llm-tools.md", tmp_path / "raw.json"
     assert main(["--answerer", "llm-tools", "--out", str(out), "--raw", str(raw)]) == 0
     assert queue == []  # 녹화한 응답을 모두 차례로 썼다
@@ -302,8 +302,8 @@ def test_tools_answerer_accepts_no_route_and_both_system_prompts_explain_it():
     raw = json.dumps({"path": [], "seconds": None, "no_route": True})
     for tools, system in ((FINE_TOOLS, TOOLS_SYSTEM), (COARSE_TOOLS, COARSE_SYSTEM)):
         assert "no_route를 true로, path를 빈 목록으로 쓴다" in system
-        ans = make_llm_tools(FakeClient([response([SimpleNamespace(type="message")], text=raw)]),
-                             tools, system)("질문")
+        client = FakeClient([response([SimpleNamespace(type="message")], text=raw)])
+        ans = build_llm_tools_answer(client, tools, system)("질문")
         assert ans.no_route is True and ans.path == [] and ans.parse_error is None
 
 
@@ -349,7 +349,7 @@ def test_search_answerer_calls_shortest_route_and_answers(monkeypatch):
 def test_search_answerer_does_not_run_other_sets_tools():
     bad = response([call_item("c1", "route_seconds", {"path": []})])
     client = FakeClient([bad, response(text=GOOD)])
-    make_llm_tools(client, SEARCH_TOOLS, SEARCH_SYSTEM)("질문")
+    build_llm_tools_answer(client, SEARCH_TOOLS, SEARCH_SYSTEM)("질문")
     (out,) = tool_outputs(client.calls[1]["input"])
     assert json.loads(out["output"]) == {"error": "모르는 도구: route_seconds"}
 

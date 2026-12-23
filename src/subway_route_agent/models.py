@@ -31,8 +31,12 @@ class TransferDirection:
     from_line: int
     to_line: int
 
-    def reversed(self) -> "TransferDirection":
-        """앞뒤 호선을 바꾼 반대 방향을 돌려준다."""
+    def to_opposite(self) -> "TransferDirection":
+        """반대 방향으로 바꾼다.
+
+        Returns:
+            앞뒤 호선을 바꾼 방향.
+        """
         return TransferDirection(self.station, self.to_line, self.from_line)
 
 
@@ -114,8 +118,8 @@ class TransferCounts:
     mismatch: list[TransferDirection] = field(default_factory=list)
     data_stations: int = 0  # 모든 방향이 (가)·(나)인 환승역
     default_stations: list[str] = field(default_factory=list)  # 방향 하나라도 (다)인 환승역
-    # 그래프에 안 쓰인 데이터 행
-    unused_rows: list[TransferDirection] = field(default_factory=list)
+    # 데이터에 있지만 그래프에 안 쓰인 방향
+    unused_directions: list[TransferDirection] = field(default_factory=list)
 
 
 @dataclass
